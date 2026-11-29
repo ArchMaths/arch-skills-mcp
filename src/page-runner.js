@@ -298,7 +298,11 @@ export async function runSteps({steps, title, script, messages = []}) {
                 // Arch's "顺序绘图" (ordered drawing, Arch 12202+): every object is drawn in creation
                 // order, inequality fills included. Saved in the file; the Agent API has no setting for it.
                 if (typeof s.value !== 'boolean') throw new Error('orderedDrawing must be true or false');
-                if (typeof e.setOrderedDrawingEnabled !== 'function') throw new Error('this Arch version has no ordered drawing (needs Arch 12202 or later)');
+                if (typeof e.setOrderedDrawingEnabled !== 'function') {
+                    // Older builds always draw unordered, so "false" (which decompiled files carry) already holds.
+                    if (!s.value) continue;
+                    throw new Error('this Arch version has no ordered drawing (needs Arch 12202 or later)');
+                }
                 e.setOrderedDrawingEnabled(s.value);
                 continue;
             }

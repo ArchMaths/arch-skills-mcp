@@ -1,4 +1,4 @@
-// Arch 2.0.05 regression coverage: parser, styles, and real-engine round trips.
+// Arch 2.0.05+ regression coverage (bundled: 2.0.09): parser, styles, and real-engine round trips.
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {ArchEngine} from '../src/engine.js';
@@ -29,7 +29,7 @@ test('dynamic styles and text survive export, async reload, decompile and rebuil
     const first = await engine.run(source, {screenshot: false});
     assert.deepEqual(first.errors, []);
     const a = JSON.parse(first.json);
-    assert.equal(a.version, 20005);
+    assert.equal(a.version, 20009);
     assert.equal(a.smartColorInversionEnabled, false);
     const p = a.entries.find(e => e.name === 'P');
     assert.equal(p.thickness, 4);
@@ -75,4 +75,34 @@ test('new math operators reach Arch instead of being mistaken for options', asyn
     const result = await engine.run('a=2\nb=(a==2||a<0)?a%3:0\ny=(x<0||x>1)?1:0 | color=blue', {screenshot: false});
     assert.deepEqual(result.errors, []);
     assert.equal(result.objects.find(o => o.name === 'b').value, 2);
+});
+
+// Arch 2.0.09 switched ordered drawing and breakpoint detection on for new documents.
+test('2.0.09 defaults: drawing settings are on in new scenes and survive decompile both ways', async () => {
+    const fresh = JSON.parse((await engine.run('y=x', {screenshot: false})).json);
+    assert.deepEqual([fresh.orderedDrawingEnabled, fresh.autoBreakpointDetectionEnabled, fresh.coordinateLocked], [true, true, false]);
+    for (const value of [false, true]) {
+        const first = await engine.run(`y=x\n@set orderedDrawing=${value} autoBreakpointDetection=${value} coordinateLocked=${value}`, {screenshot: false});
+        assert.deepEqual(first.errors, []);
+        const a = JSON.parse(first.json);
+        assert.deepEqual([a.orderedDrawingEnabled, a.autoBreakpointDetectionEnabled, a.coordinateLocked], [value, value, value]);
+        const {script} = decompile(first.json);
+        assert.match(script, new RegExp(`^@set .*autoBreakpointDetection=${value} orderedDrawing=${value}`, 'm'));
+        const b = JSON.parse((await engine.run(script, {screenshot: false})).json);
+        assert.deepEqual([b.orderedDrawingEnabled, b.autoBreakpointDetectionEnabled, b.coordinateLocked], [value, value, value]);
+    }
+});
+
+test('files saved before 2.0.09 without the drawing settings decompile with both off', () => {
+    const {script} = decompile(JSON.stringify({version: 20005, entries: [{type: 'function', expr: 'y=x'}]}));
+    assert.match(script, /^@set .*autoBreakpointDetection=false orderedDrawing=false/m);
+});
+
+test('a polygon fill set in Arch 2.0.09 is reported when decompiling', async () => {
+    const built = JSON.parse((await engine.run('point(A,0,0)\npoint(B,2,0)\npoint(C,1,2)\npolygon(tri,3,A,B,C)', {screenshot: false})).json);
+    const polygon = built.entries.find(e => e.geometryType === 'polygon');
+    assert.equal(polygon.gammaPolygonFill, undefined);
+    assert.deepEqual(decompile(JSON.stringify(built)).warnings, []);
+    polygon.gammaPolygonFill = {h: 60, s: 100, b: 85, a: 50};
+    assert.ok(decompile(JSON.stringify(built)).warnings.some(w => /polygon\(tri,3,A,B,C\).*polygon fill/.test(w)));
 });

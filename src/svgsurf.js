@@ -356,7 +356,7 @@ for (const layer of placed) {
     }
 }
 lines.push(`@view 3d ${o.view}`);
-lines.push(`@set implicitPrecision=${precision} orderedDrawing=true showAxes=false gridStyle=hidden`);
+lines.push(`@set implicitPrecision=${precision} orderedDrawing=true autoBreakpointDetection=false showAxes=false gridStyle=hidden`);
 const script = lines.join('\n') + '\n';
 const out = o.out || positionals[0].replace(/\.svg$/i, '') + '.surface.arch';
 fs.writeFileSync(out, script);

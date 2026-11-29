@@ -102,6 +102,13 @@ function chunk(components, maxEdges) {
     return out;
 }
 
+// Arch 2.0.09 switched ordered drawing and breakpoint detection on for new documents (off before), so both
+// are written out: ordered output needs ordered drawing; flattened output is laid out for builds without it,
+// and only its equation lines need breakpoint detection.
+function drawingSettings(flatten, equationLines) {
+    return ` autoBreakpointDetection=${equationLines}` + (flatten ? ' orderedDrawing=false' : ' orderedDrawing=true smartColorInversion=false');
+}
+
 // Returns {script, stats, warnings, info}.
 export function convertSvg(source, options = {}) {
     const opts = {...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined))};
@@ -300,7 +307,7 @@ export function convertSvg(source, options = {}) {
             ...(seamEntries ? ['# Point lists (/-/...) are drawn beneath the fills and only show through seams between regions.'] : [])
         ] : [
             '# Shapes are drawn bottom to top in the order of this file, as the SVG paints them: the @set',
-            '# line enables ordered drawing and disables smart colour inversion (needs Arch 2.0.05).',
+            '# line enables ordered drawing and disables smart colour inversion (needs Arch 2.0.05+).',
             '# RGB colours and opacity are preserved with standard source-over blending, including white.',
             '# Point lists (/-/...) are drawn exactly: thin strokes, and the outline of each opaque shape',
             '# half a line width inside it, which gives the sampled fill sharp edges and corners.'
@@ -312,7 +319,7 @@ export function convertSvg(source, options = {}) {
         '',
         ...(opts.flatten ? textLines : []),
         `@view x=${fmt(view.xmin - pad * w, 7)}..${fmt(view.xmax + pad * w, 7)} y=${fmt(view.ymin - pad * h, 7)}..${fmt(view.ymax + pad * h, 7)}`,
-        `@set implicitPrecision=${opts.precision}${opts.axes ? '' : ' showAxes=false showAxisNumbers=false gridStyle=hidden'}${equationLines ? ' autoBreakpointDetection=true' : ''}${opts.flatten ? '' : ' orderedDrawing=true smartColorInversion=false'}`
+        `@set implicitPrecision=${opts.precision}${opts.axes ? '' : ' showAxes=false showAxisNumbers=false gridStyle=hidden'}${drawingSettings(opts.flatten, equationLines)}`
     ];
     const script = [...header, ...body, ...footer].join('\n') + '\n';
     return {

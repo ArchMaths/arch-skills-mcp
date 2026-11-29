@@ -7,7 +7,7 @@ description: Create or edit Arch graphing-calculator save files (.txt): function
 
 Arch save files (`.txt`, JSON) contain parser-computed fields, so **never write or edit save JSON by hand**. Write a scene script (`.arch`) and build it with the CLI, which runs the real Arch engine headlessly (about 3 s per run).
 
-Bundled engine: Arch 2.0.05 (`appVersion=20005`), arch-core revision `18982f5` (2026-11-18).
+Bundled engine: Arch 2.0.09 (`appVersion=20009`), arch-core `b301417`. Objects draw in script order, later on top (`@set orderedDrawing=false` to stop).
 
 ## Workflow
 

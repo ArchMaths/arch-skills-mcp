@@ -6,7 +6,7 @@
 // and no seam lines are needed between neighbouring pieces. A shape's outline is drawn once, by
 // the shape itself, so there are no hairline gaps or notches where two pieces meet.
 //
-// Arch 2.0.05 uses standard source-over alpha blending. The generated scene disables smart
+// Arch 2.0.05+ (bundled 2.0.09) uses standard source-over alpha blending. The generated scene disables smart
 // colour inversion, so white and near-white paint keep their original RGB too. Preserve SVG
 // colours and opacity directly; no background-dependent fitting or white cut-outs are needed.
 // Legacy --flatten output is handled separately in regions.js.
@@ -26,7 +26,7 @@ import {joinedRuns, toIntPaths} from './outline.js';
 const vertices = paths => paths.reduce((n, r) => n + r.length, 0);
 const round3 = v => Math.round(v * 1000) / 1000;
 
-// The transparent WebGL buffer stores premultiplied RGB. Arch 2.0.05 uses SRC_ALPHA /
+// The transparent WebGL buffer stores premultiplied RGB. Arch 2.0.05+ uses SRC_ALPHA /
 // ONE_MINUS_SRC_ALPHA for RGB and ONE / ONE_MINUS_SRC_ALPHA for alpha. The browser then
 // composites this buffer over the white canvas; unlike the old model, no extra white is added.
 export const CLEAR = {r: 0, g: 0, b: 0, a: 0};

@@ -291,8 +291,10 @@ test('convertSvg writes a scene script the parser accepts, in both modes', () =>
         assert.equal(stats.mode, flatten ? 'flatten' : 'ordered');
         const settings = steps.find(s => s.kind === 'set').settings;
         // Thin strokes are point lists in ordered mode, equations (with breakpoint detection) when flattening.
-        assert.deepEqual(settings.map(s => s.name), ['implicitPrecision', 'showAxes', 'showAxisNumbers', 'gridStyle',
-            ...(flatten ? ['autoBreakpointDetection'] : ['orderedDrawing', 'smartColorInversion'])]);
+        // Both drawing settings are always written: Arch 2.0.09 switched them on for new documents.
+        assert.deepEqual(settings.map(s => [s.name, s.value]), [['implicitPrecision', '4'], ['showAxes', false], ['showAxisNumbers', false],
+            ['gridStyle', 'hidden'], ['autoBreakpointDetection', flatten], ['orderedDrawing', !flatten],
+            ...(flatten ? [] : [['smartColorInversion', false]])]);
         assert.ok(info.some(i => /filters are ignored/.test(i)));
         assert.ok(Array.isArray(warnings));
         // Every region is a strict inequality (fill only, no outline) with an explicit opacity.
@@ -376,6 +378,7 @@ test('ordered conversion disables color inversion; flatten retains legacy white-
     assert.match(current.script, /orderedDrawing=true smartColorInversion=false/);
     assert.match(current.script, /color=#ffffff opacity=1/);
     assert.doesNotMatch(legacy.script, /smartColorInversion|orderedDrawing=true/);
+    assert.match(legacy.script, /orderedDrawing=false/);
     assert.equal(legacy.stats.regions, 0);
     assert.ok(legacy.info.some(note => /White areas are left empty/.test(note)));
     // Force the renderer's thin-stroke path rather than converting the stroke into a fill.

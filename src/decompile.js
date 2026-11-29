@@ -113,6 +113,9 @@ export function decompile(saveText) {
         if (entry.type === 'variable' && entry.isEditableIndependent) options.push(...sliderOptions(entry));
         if (Number.isInteger(entry.displayFrame) && entry.displayFrame > 0) options.push(`frame=${entry.displayFrame}`);
         if (entry.statisticsRegressionId) warnings.push(`"${expr}" is a regression curve tied to a statistics table; it is kept as a plain curve.`);
+        // Arch 2.0.09's polygon fill (fill / fillColor / fillOpacity in Arch's Agent), which scripts cannot set.
+        if (entry.gammaPolygonFill !== undefined)
+            warnings.push(`"${expr}" has a polygon fill set in Arch (2.0.09+), which scripts cannot express; the rebuilt polygon gets Arch's default fill.`);
         if (entry.isAutoCreatedPlot) {
             if (options.length) lines.push(`@style ${entry.autoNumber} | ${options.join(' ')}`);
         } else lines.push(options.length ? `${expr}  | ${options.join(' ')}` : expr);
@@ -147,8 +150,11 @@ export function decompile(saveText) {
     // Saved as Arch's mesh step; the setting is the slider value 20/step (default step 5, value 4).
     if (Number.isFinite(state.implicitPrecisionStep) && state.implicitPrecisionStep > 0 && state.implicitPrecisionStep !== 5)
         add('implicitPrecision', Math.round(20 / state.implicitPrecisionStep * 1000) / 1000);
-    if (state.autoBreakpointDetectionEnabled) add('autoBreakpointDetection', true);
-    if (state.orderedDrawingEnabled) add('orderedDrawing', true);
+    // Arch 2.0.09 switched both on for new documents (2.0.05 and older: off), so either value is written:
+    // a script that leaves one out gets the default of the Arch that builds it. Files that lack them load as off.
+    add('autoBreakpointDetection', state.autoBreakpointDetectionEnabled === true);
+    add('orderedDrawing', state.orderedDrawingEnabled === true);
+    if (state.coordinateLocked === true) add('coordinateLocked', true);
     if (settings.length) lines.push(`@set ${settings.join(' ')}`);
 
     if (state.showPlaybackControls) {

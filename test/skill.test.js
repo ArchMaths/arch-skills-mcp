@@ -80,12 +80,13 @@ test('the skill only mentions guide topics and CLI flags that exist', () => {
     assert.ok(skill.length < 9000, `SKILL.md is ${skill.length} bytes`);
 });
 
-test('skill and guide track bundled 2.0.05 syntax and dynamic styles', () => {
+test('skill and guide track bundled 2.0.09 syntax and dynamic styles', () => {
     const skill = readFileSync(SKILL_SOURCE, 'utf8');
     const guide = readGuide();
     for (const text of [skill, guide]) {
-        assert.match(text, /appVersion=20005/);
-        assert.match(text, /18982f5/);
+        assert.match(text, /appVersion=20009/);
+        assert.match(text, /b301417/);
+        assert.match(text, /orderedDrawing=false/);
         assert.match(text, /smartColorInversion=false/);
         assert.match(text, /thickness="2\+3\*/);
         assert.match(text, /opacity="0\.3\+0\.5\*/);
@@ -102,7 +103,7 @@ test('skill and guide track bundled 2.0.05 syntax and dynamic styles', () => {
 test('README records upstream provenance and MCP export controls', () => {
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
     assert.match(readme, /https:\/\/github\.com\/ArchMaths\/arch-skills-mcp\.git/);
-    assert.match(readme, /cf94850a5f03fe074b66fab3af6c2501aa6fa241677bfb242ddbeb89f9065392/);
+    assert.match(readme, /af282e5f85c76f1b87bb6b2d30c1fc66d821dac202aa977240ffa9c71fb89aa4/);
     assert.match(readme, /timeout_seconds/);
     assert.match(readme, /lean/);
     assert.match(readme, /standard alpha blending/);

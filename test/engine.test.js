@@ -1,7 +1,9 @@
 // End-to-end tests against the real Arch page (needs Chrome/Chromium).
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync, readdirSync, mkdtempSync, copyFileSync, rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {inflateSync} from 'node:zlib';
 import {ArchEngine} from '../src/engine.js';
 import {decompile} from '../src/decompile.js';
@@ -148,13 +150,30 @@ test('a page that crashes (e.g. out of memory) fails the run at once instead of 
 test('the page can reach neither local files nor the network', async () => {
     const slot = await engine.acquire();
     try {
-        const probe = await slot.page.evaluate(async () => {
-            const tryFetch = url => fetch(url).then(() => 'reached', () => 'blocked');
-            return {secure: isSecureContext, file: await tryFetch('file:///etc/hosts'), net: await tryFetch('https://example.com/')};
-        });
-        assert.deepEqual(probe, {secure: true, file: 'blocked', net: 'blocked'});
+        // Arch 2.0.09+ loads its code from /arch-assets/ and /gamma/assets/; those folders are all the page gets.
+        const asset = '/' + readdirSync(new URL('../arch-assets/', import.meta.url)).find(f => f.endsWith('.js'));
+        const probe = await slot.page.evaluate(async asset => {
+            const tryFetch = url => fetch(url).then(r => r.ok ? 'reached' : 'blocked', () => 'blocked');
+            const repo = ['/package.json', '/src/engine.js', '/README.md', '/arch-assets/%2e%2e/package.json',
+                '/arch-assets/..%2fpackage.json', '/gamma/%2e%2e/src/engine.js', '/arch-assets/%2e%2e/%2e%2e/etc/hosts'];
+            return {secure: isSecureContext, file: await tryFetch('file:///etc/hosts'), net: await tryFetch('https://example.com/'),
+                arch: await tryFetch('/arch-assets' + asset), repo: await Promise.all(repo.map(tryFetch))};
+        }, asset);
+        assert.deepEqual(probe, {secure: true, file: 'blocked', net: 'blocked', arch: 'reached', repo: Array(7).fill('blocked')});
     } finally {
         await slot.context.close();
+    }
+});
+
+test('a split Arch build copied without its asset folders fails at once with the reason', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arch-split-'));
+    const lone = new ArchEngine({htmlPath: join(dir, 'index.html')});
+    try {
+        copyFileSync(new URL('../index.html', import.meta.url), join(dir, 'index.html'));
+        await assert.rejects(lone.run('y=x', {screenshot: false}), /arch-assets\/ and gamma\/, which must sit next to index\.html/);
+    } finally {
+        await lone.close();
+        rmSync(dir, {recursive: true, force: true});
     }
 });
 
@@ -233,7 +252,7 @@ test('implicitPrecision reaches the save file and decompiles back', async () => 
     const result = await engine.run('surface(sin(u)*cos(v),sin(u)*sin(v),cos(u),u,0,pi,v,0,2*pi) | ref=ball\n@view 3d\n@set implicitPrecision=10', {screenshot: false});
     assert.deepEqual(result.errors, []);
     assert.equal(JSON.parse(result.json).implicitPrecisionStep, 2);
-    assert.match(decompile(result.json).script, /^@set .*implicitPrecision=10$/m);
+    assert.match(decompile(result.json).script, /^@set .*implicitPrecision=10(?: |$)/m);
 });
 
 test('unreadable lines and empty parameter ranges are reported', async () => {

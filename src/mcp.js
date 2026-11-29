@@ -123,7 +123,7 @@ server.registerTool('arch_build', {
 
 server.registerTool('arch_svg', {
     title: 'Convert an SVG drawing to an Arch save file',
-    description: 'Converts an SVG file into an Arch 2D save file: every filled shape becomes a signed-distance inequality, stacked in the SVG\'s painting order with ordered drawing and smart color inversion disabled (Arch 2.0.05), and traced with an exact point-list outline; thin strokes become point lists and text becomes text boxes; filters are ignored. Writes the scene script (.arch, editable and rebuildable with arch_build) and the save file, after running both in the real Arch engine. Returns a conversion summary (layers, edges, approximate redraw time, unsupported features), the build report and a screenshot.',
+    description: 'Converts an SVG file into an Arch 2D save file: every filled shape becomes a signed-distance inequality, stacked in the SVG\'s painting order with ordered drawing and smart color inversion disabled (Arch 2.0.05+), and traced with an exact point-list outline; thin strokes become point lists and text becomes text boxes; filters are ignored. Writes the scene script (.arch, editable and rebuildable with arch_build) and the save file, after running both in the real Arch engine. Returns a conversion summary (layers, edges, approximate redraw time, unsupported features), the build report and a screenshot.',
     inputSchema: {
         ...engineInput,
         svg_path: z.string().min(1).optional().describe('Path to the .svg file.'),

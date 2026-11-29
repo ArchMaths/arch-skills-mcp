@@ -1,5 +1,5 @@
 import {existsSync, readFileSync, statSync} from 'node:fs';
-import {resolve, dirname} from 'node:path';
+import {resolve, dirname, extname, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright-core';
 import {parseScript, ScriptError} from './script.js';
@@ -13,9 +13,16 @@ const READY_TIMEOUT = 45000;
 export const RUN_TIMEOUT = 30000;
 export const PREVIEW_MS = 2000;
 // Arch is served from a made-up HTTPS origin answered by Playwright itself. Unlike file://,
-// the page cannot read local files, and every other request is aborted, so JavaScript in
-// operators or @script runs isolated from both the disk and the network.
-const PAGE_URL = 'https://arch.invalid/index.html';
+// the page cannot read local files: it gets index.html and Arch's own asset folders, and
+// every other request is aborted, so JavaScript in operators or @script runs isolated from
+// both the disk and the network.
+const PAGE_ORIGIN = 'https://arch.invalid';
+const PAGE_URL = PAGE_ORIGIN + '/index.html';
+// Arch 2.0.09+ is deployed split: index.html loads its scripts, styles, WASM and images from
+// these folders (root-relative URLs), which sit next to index.html.
+const ASSET_DIRS = ['arch-assets', 'gamma'];
+const MIME = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm',
+    '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json'};
 // Arch's own server calls fail because the network is blocked on purpose; that is not a script problem.
 const BLOCKED_NETWORK = /Failed to fetch|NetworkError|net::ERR_/;
 // Code from operators and @script shows up in stack traces with one of these frames; everything
@@ -127,8 +134,41 @@ export class ArchEngine {
         if (!existsSync(this.htmlPath))
             throw new Error(`Arch index.html not found at ${this.htmlPath}. Set ARCH_HTML or pass --html.`);
         const mtime = statSync(this.htmlPath).mtimeMs;
-        if (!this._html || this._html.mtime !== mtime) this._html = {mtime, body: readFileSync(this.htmlPath)};
+        if (!this._html || this._html.mtime !== mtime) {
+            const body = readFileSync(this.htmlPath);
+            // A split build copied without its asset folders would only time out while starting.
+            const text = body.toString('latin1');
+            const missing = ASSET_DIRS.filter(dir => text.includes(`"/${dir}/`) && !existsSync(resolve(dirname(this.htmlPath), dir)));
+            if (missing.length)
+                throw new Error(`Arch at ${this.htmlPath} loads its code from ${missing.map(d => d + '/').join(' and ')}, which must sit next to index.html. Copy the whole Arch build folder (arch-core), not only index.html.`);
+            this._html = {mtime, body};
+        }
         return this._html.body;
+    }
+
+    // A file of Arch's own asset folders next to index.html, or null. A request can only reach a file
+    // inside the folder its path names (no "..", encoded or not), so the rest of the disk stays out of reach.
+    _asset(url) {
+        if (!url.startsWith(PAGE_ORIGIN + '/')) return null;
+        let path;
+        try {
+            path = decodeURIComponent(new URL(url).pathname);
+        } catch {
+            return null;
+        }
+        const dir = ASSET_DIRS.find(d => path.startsWith(`/${d}/`));
+        if (!dir) return null;
+        const base = resolve(dirname(this.htmlPath), dir) + sep;
+        const file = resolve(base, '.' + path.slice(dir.length + 1));
+        if (!file.startsWith(base)) return null;
+        this._assets ??= new Map();
+        let hit = this._assets.get(file);
+        if (hit === undefined) {
+            hit = existsSync(file) && statSync(file).isFile()
+                ? {type: MIME[extname(file).toLowerCase()] || 'application/octet-stream', body: readFileSync(file)} : null;
+            this._assets.set(file, hit);
+        }
+        return hit;
     }
 
     // Opening a page has no natural time limit (a browser short of memory may never start its renderer),
@@ -142,8 +182,11 @@ export class ArchEngine {
             context = await browser.newContext({viewport: VIEWPORT, colorScheme: 'light', deviceScaleFactor: 1});
             // Offline: Arch itself is the only response. No login, cloud, AI or notice requests.
             await context.route('**/*', route => {
-                if (route.request().url() === PAGE_URL)
+                const url = route.request().url();
+                if (url === PAGE_URL)
                     return route.fulfill({status: 200, contentType: 'text/html; charset=utf-8', body});
+                const asset = this._asset(url);
+                if (asset) return route.fulfill({status: 200, contentType: asset.type, body: asset.body});
                 return route.abort();
             });
             const page = await context.newPage();
