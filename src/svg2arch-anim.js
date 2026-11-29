@@ -29,12 +29,13 @@ Options:
   --tolerance <px>        curve flattening tolerance (default ${DEFAULTS.tolerance})
   --precision <n>         Arch sampling precision, 0.5 to 20 (default ${DEFAULTS.precision})
   --gradient-steps <n>    maximum colour bands per gradient (default ${DEFAULTS.gradientSteps})
-  --max-edges <n>         edges per inequality entry (default ${DEFAULTS.maxEdges})
+  --max-edges <n>         edges per polygon or inequality entry (default ${DEFAULTS.maxEdges})
   --title <text>         file name shown in Arch
   --axes                 keep Arch's axes and grid
+  --no-polygons          fill shapes with inequalities (Arch 2.0.05+) instead of exact polygons (2.0.09+)
   --flatten              compatibility output for Arch builds before 12202
   --no-seams             do not hide seams between neighbouring shapes
-  --no-outlines          do not trace opaque shapes with exact point lists
+  --no-outlines          with --no-polygons: do not trace opaque shapes with exact point lists
   --timeout <s>          seconds each Arch build step may take (default 30)
   --html <path>          Arch index.html (default: ARCH_HTML or bundled index.html)
   --json                 print the full result as JSON
@@ -82,6 +83,8 @@ function parseArgs(argv) {
         case '--title': args.options.title = value(); break;
         case '--axes': args.options.axes = true; break;
         case '--flatten': args.options.flatten = true; break;
+        case '--polygons': args.options.polygons = true; break;
+        case '--no-polygons': args.options.polygons = false; break;
         case '--no-seams': args.options.seams = false; break;
         case '--no-outlines': args.options.outlines = false; break;
         case '--timeout': {

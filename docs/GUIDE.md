@@ -12,7 +12,8 @@ Reference baseline: bundled Arch 2.0.09 (`appVersion=20009`), arch-core revision
 2. Check it (`arch_check` / `arch-build --check`). Read every error and warning, verify the computed values in the object list, and look at the screenshot.
 3. Fix and re-check until clean, then build (`arch_build` / `arch-build scene.arch -o out.txt`).
 4. To change an existing save file: decompile it (`arch_decompile` / `arch-build --decompile`), edit the script, rebuild.
-5. To turn an SVG picture into an Arch file, use `arch_svg` / `svg2arch drawing.svg` rather than writing a script: it fills every shape with inequalities, stacked in the SVG's painting order, and writes both the script and the save file.
+5. To turn an SVG picture into an Arch file, use `arch_svg` / `svg2arch drawing.svg` rather than writing a script: it fills every shape with an exact polygon (Arch 2.0.09+; `--no-polygons` / `polygons: false` gives inequalities for older Arch), stacked in the SVG's painting order, and writes both the script and the save file.
+6. To bring a 3D model (glTF/GLB, OBJ, STL, PLY) into Arch, use `arch_mesh` / `mesh2arch model.glb`, or an `@mesh` line in a script (see WebGL meshes).
 
 The build stops with errors (and writes nothing) for syntax errors, unknown object names, renamed duplicates, and invalid options. Arch's own input box keeps a line it cannot read as a `//` text note without any message; the tool reports that line as an error instead, with Arch's reason. Warnings mean the file is valid but something may be unintended. Take them seriously, especially "no valid position" and "auto-created variable".
 
@@ -49,6 +50,8 @@ intersect(I,parab,c,1,1)
 | `dash=solid\|long\|short\|dotted` | Geometry objects only. |
 | `label=none\|name\|"Custom text"` | Geometry objects only: hide the label, show the name, or show custom text. |
 | `fixed` | Points only: user cannot drag it. |
+| `fill=` | `polygon` and `polyeq` only (Arch 2.0.09+): fill colour, as for `color=` but numbers only (a fill cannot be animated), or `fill=none`. Without it Arch fills a polygon with its line colour at half its opacity (none when the line is fully transparent). |
+| `fillOpacity=` | `polygon` and `polyeq` only: fill opacity 0..1 (1 = opaque). Alone it fills with the line colour at that opacity. `color=... opacity=0 fill=...` gives a filled polygon without an outline. |
 | `min= max= step=` | Slider range for an **independent variable** (`a=1`) or a **point on an object** (`point(P,c,0)`). Accepts constants like `2*pi`. |
 | `mode=` | Slider animation: `pingpong` (default), `forward`, `reverse`, `once`, `once-reverse`. |
 | `play` | Start animating when the file is opened. |
@@ -75,6 +78,7 @@ Animation speed: Arch advances about `100*step` per second. For a span L in T se
 - `@style target | options`: restyle an existing object by name, ref, auto-number, or `last`.
 - `@text x=.. y=.. [size=] [color=] [width=] [height=] [smart|plain] | content`: canvas text box (see below).
 - `@frames total=N fps=F [current=K] [bind=expr]`: turn on frame-by-frame playback (see below).
+- `@mesh model.glb [fit=] [scale=] [move=] [up=] [color=] [shade=] [opacity=] [hidden]`: import a 3D model as a WebGL mesh (see below).
 - `@operator name(params)` … `@end`: JavaScript operator (see below).
 - `@script` … `@end`: the global ArchScript program (see below). Only one per file.
 
@@ -220,6 +224,25 @@ circle(c,L,R)    | frame=3
 - To show cumulative steps (step 2 keeps step 1), give later frames their own copies or use a slider instead; Arch shows exactly one frame number at a time.
 - `bind=expr` ties the current frame to an expression, e.g. `a=0 | min=0 max=3 step=0.01` then `@frames total=3 bind=floor(a)`. Define the variables first.
 - `//` text lines and `@text` boxes are shown on every frame.
+
+## WebGL meshes: `@mesh`
+
+Arch 2.0.09 can draw a triangle mesh with its own colours, saved inside the file (a WebGL mesh). `@mesh` imports a 3D model into it; Arch shows it in **3D view only** (add `@view 3d`), together with the script's other objects. It is a picture, not math: it has no name, no value, cannot be referenced by other lines, and is not in Arch's object list.
+
+```
+@view 3d azimuth=35 elevation=25
+@mesh models/teapot.glb fit=8 move=0,0,2
+@mesh "parts/base plate.stl" color=gray opacity=0.6
+z=0 | opacity=0.3
+```
+
+- Files: glTF 2.0 (`.gltf` with its buffers, `.glb`), OBJ (with its `.mtl` colours and `map_Kd` textures), STL (ASCII or binary), PLY (ASCII or binary, with vertex colours), JSON (`{"positions": [...], "indices": [...], "colors": [...]}`: x,y,z per vertex, 3 indices per triangle, RGB 0..1 or 0..255 per vertex), and an Arch save file or mesh JSON (its mesh is kept exactly). Paths are relative to the script; quote paths with spaces. Colour textures (PNG, JPEG, WebP) are sampled at each vertex, so detail finer than the mesh is lost. Not supported: Draco/meshopt-compressed glTF, other texture maps, points and lines.
+- `fit=s` centres the model at the origin and scales its largest side to `s` (Arch's default 3D box spans -8..8, so 8 to 12 fills it nicely); `scale=k` scales the file's coordinates instead (no centring); `move=x,y,z` then moves it.
+- `up=y|z`: the axis that points up in the file. Default `y` for glTF and OBJ, `z` for STL, PLY and JSON; Arch's z points up.
+- Colours: its texture, else the model's vertex colours, else its material colours, else light gray; `color=` paints it all one colour (name, `#rrggbb`, or `hsb()` with numbers). Arch's mesh shader has no lighting, so lighting is baked into the colours (`shade=on`, the default except for the model's own vertex colours, which usually have it already); `shade=off` keeps flat colours.
+- `opacity=` (0..1) and `hidden` apply to the whole model. Each `@mesh` line is one layer; all layers go into the file's one mesh.
+- The report lists each mesh's vertices and triangles. A mesh with hundreds of thousands of triangles makes the file several MB.
+- Decompiling a file with a mesh gives `@mesh <the original save file>`, which imports its mesh unchanged.
 
 ## JavaScript operators: `@operator`
 

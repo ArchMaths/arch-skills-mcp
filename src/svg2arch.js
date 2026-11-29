@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// svg2arch: converts an SVG drawing into an Arch save file. Every shape is filled with an
-// inequality, stacked in painting order; see src/svg/ for how.
+// svg2arch: converts an SVG drawing into an Arch save file. Every shape is filled with a polygon
+// (or, with --no-polygons, an inequality), stacked in painting order; see src/svg/ for how.
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {ArchEngine} from './engine.js';
 import {formatReport} from './report.js';
 import {convertSvg, formatConversion, DEFAULTS} from './svg/index.js';
 
-const USAGE = `Convert an SVG drawing into an Arch save file: every shape becomes an inequality, stacked in the
-SVG's painting order with ordered drawing and original colors (Arch 2.0.05+; --flatten for older builds).
+const USAGE = `Convert an SVG drawing into an Arch save file: every shape becomes a filled polygon, drawn exactly and
+stacked in the SVG's painting order with original colors (Arch 2.0.09+; --no-polygons: inequalities for 2.0.05+,
+--flatten for builds before 12202).
 
 Usage:
   svg2arch <drawing.svg> [-o drawing.txt] [options]   write drawing.arch (scene script) and drawing.txt
@@ -23,18 +24,22 @@ Options:
   --tolerance <px>        how far flattened curves may stray from the true curve, in screen
                           pixels at the saved zoom (default ${DEFAULTS.tolerance}); larger = fewer edges, faster in Arch
   --precision <n>         Arch's inequality sampling precision, 0.5 to 20 (default ${DEFAULTS.precision}: a ${20 / DEFAULTS.precision} px
-                          grid); higher draws finer detail but each redraw takes (n/4)^2 times longer
+                          grid); higher draws finer detail but each redraw takes (n/4)^2 times longer.
+                          With polygons it only sets how thin a stroke becomes a line
   --gradient-steps <n>    at most this many colour bands per gradient (default ${DEFAULTS.gradientSteps}; fewer
                           when its colours are close; 1 = the gradient's average colour)
-  --max-edges <n>         edges per inequality entry (default ${DEFAULTS.maxEdges}); larger regions are split
+  --max-edges <n>         edges per polygon or inequality entry (default ${DEFAULTS.maxEdges}); larger regions are split
   --title <text>          file name shown in Arch (default: the SVG's <title>)
   --axes                  keep Arch's axes and grid (hidden by default)
+  --no-polygons           fill shapes with inequalities (Arch 2.0.05+), sampled on a pixel grid, instead
+                          of polygons (the default: exact at any zoom and much faster redraws, over one
+                          hidden point per vertex, but they need Arch 2.0.09+)
   --flatten               for Arch builds before 12202 (no ordered drawing): cut the picture into
                           non-overlapping colour regions, with seam lines between them
   --no-seams              do not hide seams between neighbouring shapes (lower shapes then stop
                           at their neighbours' edges; with --flatten, no seam lines)
-  --no-outlines           do not trace opaque shapes with exact point lists (fewer entries; Arch's
-                          sampling then rounds corners by a few pixels)
+  --no-outlines           with --no-polygons: do not trace opaque shapes with exact point lists (fewer
+                          entries; Arch's sampling then rounds corners by a few pixels)
   --timeout <s>           seconds each Arch step may take (default 30); raise for very large drawings
   --html <path>           Arch index.html to use (default: ARCH_HTML or ./index.html)
   --json                  print the full result as JSON
@@ -75,6 +80,8 @@ function parseArgs(argv) {
         case '--axes': args.options.axes = true; break;
         case '--no-seams': args.options.seams = false; break;
         case '--flatten': args.options.flatten = true; break;
+        case '--polygons': args.options.polygons = true; break;
+        case '--no-polygons': args.options.polygons = false; break;
         case '--no-outlines': args.options.outlines = false; break;
         case '--timeout': {
             const s = number(a, value());

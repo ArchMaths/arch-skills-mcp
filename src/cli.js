@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {readFileSync, writeFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {resolve, dirname, relative, sep} from 'node:path';
 import {ArchEngine} from './engine.js';
 import {formatReport} from './report.js';
 import {decompile} from './decompile.js';
@@ -102,7 +102,10 @@ async function main() {
     if (!args.input) { console.error(USAGE); return 2; }
 
     if (args.mode === 'decompile') {
-        const {script, warnings} = decompile(readInput(args.input));
+        // A WebGL mesh stays in the save file; the script imports it from there (relative to the script).
+        const meshSource = args.input === '-' ? undefined : (args.out
+            ? relative(dirname(resolve(args.out)), resolve(args.input)).split(sep).join('/') : resolve(args.input));
+        const {script, warnings} = decompile(readInput(args.input), {meshSource});
         for (const w of warnings) console.error(`warning: ${w}`);
         if (args.out) { writeFileSync(resolve(args.out), script); console.error(`wrote ${args.out}`); }
         else process.stdout.write(script);
@@ -118,7 +121,8 @@ async function main() {
 
     const engine = new ArchEngine(args.html ? {htmlPath: args.html} : {});
     try {
-        const result = await engine.run(readInput(args.input), {screenshot: Boolean(args.png), screenshotScale: args.pngScale ?? 1, verify: args.verify, scriptPreview: args.scriptPreview, timeoutMs: args.timeoutMs, lean: Boolean(args.lean)});
+        const result = await engine.run(readInput(args.input), {screenshot: Boolean(args.png), screenshotScale: args.pngScale ?? 1, verify: args.verify, scriptPreview: args.scriptPreview, timeoutMs: args.timeoutMs, lean: Boolean(args.lean),
+            baseDir: args.input === '-' ? process.cwd() : dirname(resolve(args.input))});
         if (args.png && result.png) writeFileSync(resolve(args.png), result.png);
         const scriptPng = args.png && result.scriptPng ? args.png.replace(/(\.png)?$/i, '-script.png') : undefined;
         if (scriptPng) writeFileSync(resolve(scriptPng), result.scriptPng);

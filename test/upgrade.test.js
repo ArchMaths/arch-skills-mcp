@@ -98,11 +98,30 @@ test('files saved before 2.0.09 without the drawing settings decompile with both
     assert.match(script, /^@set .*autoBreakpointDetection=false orderedDrawing=false/m);
 });
 
-test('a polygon fill set in Arch 2.0.09 is reported when decompiling', async () => {
-    const built = JSON.parse((await engine.run('point(A,0,0)\npoint(B,2,0)\npoint(C,1,2)\npolygon(tri,3,A,B,C)', {screenshot: false})).json);
-    const polygon = built.entries.find(e => e.geometryType === 'polygon');
-    assert.equal(polygon.gammaPolygonFill, undefined);
-    assert.deepEqual(decompile(JSON.stringify(built)).warnings, []);
-    polygon.gammaPolygonFill = {h: 60, s: 100, b: 85, a: 50};
-    assert.ok(decompile(JSON.stringify(built)).warnings.some(w => /polygon\(tri,3,A,B,C\).*polygon fill/.test(w)));
+test('polygon fill options set, save, reload, decompile and rebuild (Arch 2.0.09)', async () => {
+    const source = ['point(A,0,0)', 'point(B,3,0)', 'point(C,1,2)', 'point(D,4,2)',
+        'polygon(t1,3,A,B,C) | fill=#ff0000 fillOpacity=0.35',
+        'polygon(t2,3,B,D,C) | color=blue fillOpacity=0.8',
+        'polygon(t3,3,A,C,D) | fill=none',
+        'polygon(t4,3,A,B,D)',
+        'polyeq(sq,A,B,4)', '@style sq | fill=hsb(30,100,90)'].join('\n');
+    const fills = json => Object.fromEntries(JSON.parse(json).entries.filter(e => ['polygon', 'polyeq'].includes(e.geometryType)).map(e => [e.name, e.gammaPolygonFill]));
+    const first = await engine.run(source, {screenshot: false});
+    assert.deepEqual(first.errors, []);
+    const blue = JSON.parse(first.json).entries.find(e => e.name === 't2').color;
+    assert.deepEqual(fills(first.json), {t1: {h: 0, s: 100, b: 100, a: 65}, t2: {...blue, a: 20}, t3: null, t4: undefined, sq: {h: 30, s: 100, b: 90, a: 0}});
+    const {script, warnings} = decompile(first.json);
+    assert.deepEqual(warnings, []);
+    assert.match(script, /^polygon\(t1,3,A,B,C\) +\| fill=hsb\(0,100,100\) fillOpacity=0\.35$/m);
+    assert.match(script, /^polygon\(t3,3,A,C,D\) +\| fill=none$/m);
+    assert.match(script, /^polygon\(t4,3,A,B,D\)$/m);
+    const second = await engine.run(script, {screenshot: false});
+    assert.deepEqual(second.errors, []);
+    assert.deepEqual(fills(second.json), fills(first.json));
+});
+
+test('fill= is refused on objects that are not polygons', async () => {
+    const result = await engine.run('y=x | fill=red\npoint(A,0,0) | fillOpacity=0.5', {screenshot: false});
+    assert.deepEqual(result.errors.map(e => e.line), [1, 2]);
+    assert.ok(result.errors.every(e => /only apply to polygon\(\.\.\.\) and polyeq/.test(e.message)));
 });

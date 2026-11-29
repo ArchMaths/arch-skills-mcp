@@ -176,3 +176,14 @@ test('@view 3d center=x,y,z', () => {
     assert.throws(() => parseScript('@view center=0,0,1'), /needs 3d/);
     assert.throws(() => parseScript('@view 3d center=0,0,1,2'), /center must look like/);
 });
+
+test('polygon fill options: a fixed colour or none, and an opacity from 0 to 1', () => {
+    const {steps} = parseScript('polygon(p,3,A,B,C) | fill=#ff0000 fillOpacity=0.4\npolygon(q,3,A,B,C) | fill=none\n@style q | FILL=hsb(10,20,30)');
+    assert.deepEqual(steps[0].style, {fill: {h: 0, s: 100, b: 100}, fillOpacity: 0.4});
+    assert.deepEqual(steps[1].style, {fill: null});
+    assert.deepEqual(steps[2].style, {fill: {h: 10, s: 20, b: 30}});
+    assert.throws(() => parseScript('polygon(p,3,A,B,C) | fill=hsb(a,100,100)'), /fixed colour/);
+    assert.throws(() => parseScript('polygon(p,3,A,B,C) | fillOpacity=1.5'), /from 0 to 1/);
+    assert.throws(() => parseScript('polygon(p,3,A,B,C) | fillOpacity=a'), /from 0 to 1/);
+    assert.throws(() => parseScript('polygon(p,3,A,B,C) | fill=none fillOpacity=0.5'), /nothing for fillOpacity/);
+});

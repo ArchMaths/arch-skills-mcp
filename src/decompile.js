@@ -20,6 +20,15 @@ function colorOptions(color, expressions = {}) {
     return out;
 }
 
+// Arch 2.0.09 polygon fill: null is no fill; a is transparency in percent, as for line colours.
+function fillOptions(fill) {
+    if (fill === null) return ['fill=none'];
+    if (!fill || typeof fill !== 'object') return [];
+    const out = [`fill=hsb(${['h', 's', 'b'].map(k => num(fill[k] ?? 0)).join(',')})`];
+    if (fill.a) out.push(`fillOpacity=${num(Math.round((100 - fill.a) / 100 * 1e9) / 1e9)}`);
+    return out;
+}
+
 function sliderOptions(entry) {
     const out = [];
     if (Number.isFinite(entry.min)) out.push(`min=${num(entry.min)}`);
@@ -30,7 +39,9 @@ function sliderOptions(entry) {
     return out;
 }
 
-export function decompile(saveText) {
+// meshSource: how the script should name the save file itself, for its WebGL mesh (Arch 2.0.09), which a
+// script cannot spell out: "@mesh <meshSource>" imports it from there, layers and all, unchanged.
+export function decompile(saveText, {meshSource} = {}) {
     let state;
     try {
         state = typeof saveText === 'string' ? JSON.parse(saveText) : saveText;
@@ -102,6 +113,7 @@ export function decompile(saveText) {
             if (entry.labelMode === 'none') options.push('label=none');
             if (entry.labelMode === 'label' && entry.labelText) options.push(`label="${String(entry.labelText).replace(/"/g, "'")}"`);
             if (entry.geometryType === 'point' && entry.dragEnabled === 0) options.push('fixed');
+            if (['polygon', 'polyeq'].includes(entry.geometryType)) options.push(...fillOptions(entry.gammaPolygonFill));
             if (entry.pointOnObject && !entry.autoPolyeqVertex) options.push(...sliderOptions(entry));
         }
         if (entry.autoPolyeqVertex && entry.name) {
@@ -113,9 +125,6 @@ export function decompile(saveText) {
         if (entry.type === 'variable' && entry.isEditableIndependent) options.push(...sliderOptions(entry));
         if (Number.isInteger(entry.displayFrame) && entry.displayFrame > 0) options.push(`frame=${entry.displayFrame}`);
         if (entry.statisticsRegressionId) warnings.push(`"${expr}" is a regression curve tied to a statistics table; it is kept as a plain curve.`);
-        // Arch 2.0.09's polygon fill (fill / fillColor / fillOpacity in Arch's Agent), which scripts cannot set.
-        if (entry.gammaPolygonFill !== undefined)
-            warnings.push(`"${expr}" has a polygon fill set in Arch (2.0.09+), which scripts cannot express; the rebuilt polygon gets Arch's default fill.`);
         if (entry.isAutoCreatedPlot) {
             if (options.length) lines.push(`@style ${entry.autoNumber} | ${options.join(' ')}`);
         } else lines.push(options.length ? `${expr}  | ${options.join(' ')}` : expr);
@@ -156,6 +165,17 @@ export function decompile(saveText) {
     add('orderedDrawing', state.orderedDrawingEnabled === true);
     if (state.coordinateLocked === true) add('coordinateLocked', true);
     if (settings.length) lines.push(`@set ${settings.join(' ')}`);
+
+    if (state.webglMesh) {
+        const layers = state.webglMesh.layers?.length ?? 0;
+        if (meshSource) {
+            lines.push(`# WebGL mesh, ${layers} layer(s), imported from the original save file (keep it, or point this line at a copy)`);
+            lines.push(`@mesh ${/\s/.test(meshSource) ? `"${meshSource}"` : meshSource}`);
+            if (state.webglMesh.nativePreviewEntries?.length || state.webglMesh.nativePreviewFaces)
+                warnings.push('The WebGL mesh listed entries to show while it loads; the rebuilt file shows them all along.');
+        } else warnings.push(`Dropped the WebGL mesh (${layers} layer(s)): decompile the file by path to keep it.`);
+    }
+    if (state.pondArchParametricAtlas) warnings.push('Dropped a WebGL mesh in an older Arch format, which scripts cannot import.');
 
     if (state.showPlaybackControls) {
         const frames = [`total=${num(state.totalFrames ?? 100)}`, `fps=${num(state.playbackFPS ?? 10)}`];

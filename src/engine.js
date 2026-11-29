@@ -5,6 +5,7 @@ import {chromium} from 'playwright-core';
 import {parseScript, ScriptError} from './script.js';
 import {runSteps, loadAndDescribe, previewScript, settle} from './page-runner.js';
 import {ARCH_MESSAGES, translateArchMessage} from './messages.js';
+import {loadMesh} from './mesh/index.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_HTML = process.env.ARCH_HTML ? resolve(process.env.ARCH_HTML) : resolve(ROOT, 'index.html');
@@ -21,6 +22,8 @@ const PAGE_URL = PAGE_ORIGIN + '/index.html';
 // Arch 2.0.09+ is deployed split: index.html loads its scripts, styles, WASM and images from
 // these folders (root-relative URLs), which sit next to index.html.
 const ASSET_DIRS = ['arch-assets', 'gamma'];
+// Model textures are sampled once per vertex: a larger image adds nothing but decoding time.
+const MAX_TEXTURE = 1024;
 const MIME = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm',
     '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json'};
 // Arch's own server calls fail because the network is blocked on purpose; that is not a script problem.
@@ -209,6 +212,33 @@ export class ArchEngine {
         }
     }
 
+    // Decodes model textures (PNG, JPEG, WebP, ...) in a blank, offline page, as Chrome draws them:
+    // {decode(bytes, mime) -> {width, height, data: RGBA}, close()}. The page opens on first use.
+    _imageDecoder(timeoutMs = RUN_TIMEOUT) {
+        let context = null, page = null;
+        const decode = async (bytes, mime) => {
+            if (!page) {
+                context = await (await this.browser()).newContext();
+                await context.route('**/*', route => route.abort());
+                page = await context.newPage();
+            }
+            const out = await guard(page.evaluate(async ({b64, mime, max}) => {
+                const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+                const bitmap = await createImageBitmap(new Blob([bytes], {type: mime || ''}));
+                const k = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+                const width = Math.max(1, Math.round(bitmap.width * k)), height = Math.max(1, Math.round(bitmap.height * k));
+                const ctx = new OffscreenCanvas(width, height).getContext('2d');
+                ctx.drawImage(bitmap, 0, 0, width, height);
+                const data = ctx.getImageData(0, 0, width, height).data;
+                let text = '';
+                for (let i = 0; i < data.length; i += 0x8000) text += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000));
+                return {width, height, data: btoa(text)};
+            }, {b64: Buffer.from(bytes).toString('base64'), mime, max: MAX_TEXTURE}), timeoutMs, 'Decoding a texture');
+            return {...out, data: Buffer.from(out.data, 'base64')};
+        };
+        return {decode, close: async () => { if (context) await closeQuietly(context); }};
+    }
+
     // Each run gets pristine pages so builds never leak state into each other.
     // Returns a promise; with keepWarm the next pages start loading immediately.
     acquire() {
@@ -242,7 +272,8 @@ export class ArchEngine {
     // @script preview raised an error.
     // lean: leave out the expanded formulas of objects that call custom functions (see stripExpanded); the reload
     // check then also confirms that Arch rebuilds each of them exactly.
-    async run(source, {screenshot = true, screenshotScale = 1, verify = true, scriptPreview = true, timeoutMs = RUN_TIMEOUT, lean = false} = {}) {
+    // baseDir: where @mesh file paths start (the script's folder; default the working directory).
+    async run(source, {screenshot = true, screenshotScale = 1, verify = true, scriptPreview = true, timeoutMs = RUN_TIMEOUT, lean = false, baseDir} = {}) {
         let parsed;
         try {
             parsed = parseScript(source);
@@ -251,8 +282,24 @@ export class ArchEngine {
                 return {ok: false, errors: [{line: error.line, message: error.message}], warnings: [], objects: []};
             throw error;
         }
-        if (!parsed.steps.some(s => ['create', 'operator', 'text'].includes(s.kind)) && !parsed.script)
+        if (!parsed.steps.some(s => ['create', 'operator', 'text', 'mesh'].includes(s.kind)) && !parsed.script)
             return {ok: false, errors: [{line: 0, message: 'The script creates nothing.'}], warnings: [], objects: []};
+        // @mesh files are read and encoded here, in Node; the page only installs the layers.
+        const meshSteps = parsed.steps.filter(s => s.kind === 'mesh');
+        if (meshSteps.length) {
+            const images = this._imageDecoder(timeoutMs);
+            try {
+                for (const step of meshSteps) {
+                    try {
+                        Object.assign(step, await loadMesh(step.path, step.mesh, baseDir, {decodeImage: images.decode}));
+                    } catch (error) {
+                        step.error = error.code === 'ENOENT' ? `file not found: ${error.path}` : error.message;
+                    }
+                }
+            } finally {
+                await images.close();
+            }
+        }
 
         // The verification page loads in parallel with the build, so verifying costs little extra time.
         const buildSlot = this.acquire();
@@ -400,6 +447,7 @@ function compareSaved(a, b) {
     for (const key of ['showPlaybackControls', 'totalFrames', 'playbackFPS', 'currentFrame', 'frameExpr', 'offset3DZ', 'orderedDrawingEnabled', 'smartColorInversionEnabled'])
         if (!same(a[key], b[key])) diffs.push(`${key} ${JSON.stringify(a[key])} → ${JSON.stringify(b[key])}`);
     // With ordered drawing, objects are painted in creation order (Arch 12202+ saves it per object).
+    if (!same(a.webglMesh, b.webglMesh)) diffs.push('the WebGL mesh');
     const drawOrder = state => [...(state.entries || []).map((x, i) => ['entry', i, x.creationOrder]),
         ...(state.annotations || []).map((x, i) => ['annotation', i, x.creationOrder])]
         .filter(([, , n]) => Number.isFinite(n)).sort((x, y) => x[2] - y[2]).map(([kind, i]) => `${kind}${i}`);
@@ -411,7 +459,7 @@ function compareSaved(a, b) {
     (a.entries || []).forEach((entry, i) => {
         const other = (b.entries || [])[i] || {};
         if (!same(styleFormulas(entry), styleFormulas(other))) diffs.push(`${entry.expr}: style expressions`);
-        for (const key of ['displayFrame', 'bodyJs', 'params', 'parametricParameters'])
+        for (const key of ['displayFrame', 'bodyJs', 'params', 'parametricParameters', 'gammaPolygonFill'])
             if (!same(entry[key], other[key])) diffs.push(`${entry.expr}: ${key}`);
     });
     return diffs.map(d => ({message: `Saved file reloads differently: ${d}`}));

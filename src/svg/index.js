@@ -1,17 +1,18 @@
-// SVG -> Arch scene script. Every filled shape of the picture becomes an inequality (see
-// inequality.js), and text becomes @text boxes. Filters are ignored.
+// SVG -> Arch scene script. Every filled shape of the picture becomes a filled polygon over hidden
+// vertex points (Arch 2.0.09+, drawn exactly), and text becomes @text boxes. Filters are ignored.
 //
-// By default the shapes are stacked in the SVG's painting order and the file switches on Arch's
-// ordered drawing (Arch 12202+), see layers.js. Each opaque shape is traced with an exact point
-// list just inside its outline, and strokes too thin for Arch's sampling grid are point lists
-// too (outline.js). flatten: true instead cuts the picture into regions that never overlap,
-// with seam lines between them and thin strokes as equations (regions.js, seams.js, lines.js),
-// for older Arch builds, which fill overlapping inequalities in grid-scan order.
+// The shapes are stacked in the SVG's painting order and the file switches on Arch's ordered
+// drawing (Arch 12202+), see layers.js. Strokes too thin to fill become point lists (outline.js).
+// polygons: false fills each shape with an inequality instead (inequality.js), which Arch samples
+// on a pixel grid; each opaque one is then traced with an exact point list just inside its outline.
+// flatten: true (inequalities) cuts the picture into regions that never overlap, with seam lines
+// between them and thin strokes as equations (regions.js, seams.js, lines.js), for older Arch
+// builds, which fill overlapping inequalities in grid-scan order.
 import {SvgRenderer} from './render.js';
 import {flattenOps, groupRegions, groupLines} from './regions.js';
 import {layerOps} from './layers.js';
 import {outlineRuns, toIntPaths, runCoverage, concaveCorners} from './outline.js';
-import {regionExpression, lineEquation, pointListExpression, edgesOf, fmt} from './inequality.js';
+import {regionExpression, lineEquation, pointListExpression, edgesOf, fmt, quantumFormatter} from './inequality.js';
 import {planLines} from './lines.js';
 import {seamLines} from './seams.js';
 import {toHex} from './color.js';
@@ -23,6 +24,9 @@ export const CANVAS = {width: 870, height: 800};
 const MARGIN = 1.08;
 // Rough cost of one edge for one full redraw at the default precision, measured in headless Chrome.
 const MS_PER_EDGE = 0.6;
+// Polygon fills are not sampled: a 6800-vertex picture redrew within a frame (~67 ms with the frame waits),
+// but Arch takes about 1.7 s to open it, and every vertex is an object in its list.
+const POLYGON_VERTICES_WARN = 10000;
 
 export const DEFAULTS = {
     tolerance: 0.5,          // px: how far a flattened curve may stray from the true curve
@@ -33,8 +37,12 @@ export const DEFAULTS = {
     precision: 4,            // Arch's implicitPrecision setting: sampling grid of 20/precision px
     gradientSteps: 24,       // at most this many colour bands per gradient
     maxEdges: 400,           // edges per inequality entry (larger regions are split by component)
-    axes: false              // keep Arch's axes and grid visible
+    axes: false,             // keep Arch's axes and grid visible
+    polygons: true,          // fill shapes with Arch 2.0.09 polygons (exact); false: inequalities (sampled)
+    namePrefix: ''           // polygon mode: prefix of the vertex (V1, ...) and polygon (S1, ...) names
 };
+// Polygon mode: how far a lower opaque shape reaches under the next, against antialiasing seams.
+const POLYGON_SEAM_PX = 1;
 
 const NOTES = {
     filter: n => `${n} element(s) have a filter (blur, shadow, ...); filters are ignored.`,
@@ -102,6 +110,19 @@ function chunk(components, maxEdges) {
     return out;
 }
 
+// One closed vertex list for a set of rings (outer rings, holes, islands: non-overlapping, as Clipper
+// returns them) that Arch's even-odd polygon fill paints exactly as the region. Each further ring is
+// reached from the first vertex and left back to it along the same segment: such a bridge is
+// crossed twice, so it adds nothing to an even-odd fill (the polygon's outline is never drawn).
+export function bridgedRing(rings) {
+    const usable = rings.filter(ring => ring.length >= 3);
+    if (!usable.length) return [];
+    const [first, ...rest] = usable;
+    const out = [...first];
+    for (const ring of rest) out.push(first[0], ...ring, ring[0]);
+    return out;
+}
+
 // Arch 2.0.09 switched ordered drawing and breakpoint detection on for new documents (off before), so both
 // are written out: ordered output needs ordered drawing; flattened output is laid out for builds without it,
 // and only its equation lines need breakpoint detection.
@@ -114,7 +135,13 @@ export function convertSvg(source, options = {}) {
     const opts = {...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined))};
     if (!(opts.precision >= 0.5 && opts.precision <= 20)) throw new Error('precision must be between 0.5 and 20 (Arch implicitPrecision).');
     if (!(opts.tolerance > 0)) throw new Error('tolerance must be a positive number of pixels.');
+    // flatten is for builds before 12202, which have no polygon fill: it implies inequalities.
+    if (opts.flatten && options.polygons === undefined) opts.polygons = false;
+    if (opts.polygons && opts.flatten) throw new Error('polygons and flatten do not combine: polygon fills need Arch 2.0.09, flatten is for builds before 12202.');
+    if (!/^(?:[A-Z][A-Za-z0-9]*)?$/.test(opts.namePrefix)) throw new Error('namePrefix must be letters and digits, starting with a capital letter.');
     const stepPx = 20 / opts.precision;
+    // Polygons are filled exactly, not sampled: lower shapes only need to reach a pixel under their neighbours.
+    const seamPx = opts.polygons ? POLYGON_SEAM_PX : stepPx;
     const lineMaxPx = opts.lineMaxPx ?? Math.min(20, 1.5 * stepPx);
 
     const renderer = new SvgRenderer(source, {notes: new Map()});
@@ -132,7 +159,7 @@ export function convertSvg(source, options = {}) {
     const title = (opts.title || textContent(elementChildren(renderer.root).find(c => c.name === 'title') || {text: ''}).trim() || 'SVG drawing').replace(/\s+/g, ' ');
     const pxArea = (pxPerUnit * q) ** 2;
     const cleanDistance = Math.max(1.415, 0.25 * tolerance / q);
-    const counts = {edges: 0, entries: 0, thin: 0, lines: 0, seams: 0, outlines: 0, regions: 0, white: 0};
+    const counts = {edges: 0, entries: 0, thin: 0, lines: 0, seams: 0, outlines: 0, regions: 0, white: 0, points: 0, polygons: 0};
     const body = [];
 
     // Parts thinner than the sampling grid may break up.
@@ -183,8 +210,8 @@ export function convertSvg(source, options = {}) {
     const opacityNote = opacity => opacity < 1 ? ` at opacity ${fmt(opacity, 3)}` : '';
 
     if (!opts.flatten) {
-        const {layers, whitePieces} = layerOps(ops, {q, tolerance, gradientSteps: opts.gradientSteps, pxPerUnit, stepPx,
-            minBandPx: 2 * stepPx, maxEdges: opts.maxEdges, seams: opts.seams});
+        const {layers, whitePieces} = layerOps(ops, {q, tolerance, gradientSteps: opts.gradientSteps, pxPerUnit, stepPx: seamPx,
+            minBandPx: 2 * seamPx, maxEdges: opts.maxEdges, seams: opts.seams});
         counts.white = whitePieces;
         const from = labels => labels.length ? `, from ${labels[0]}${labels.length > 1 ? ` and ${labels.length - 1} more` : ''}` : '';
         // Outlines: one sampling cell wide, drawn half a width inside each opaque shape.
@@ -201,6 +228,33 @@ export function convertSvg(source, options = {}) {
             if (!solid.has(layer)) { const s = P.offset(layer.paths, -outlinePx * pxInt, 4); solid.set(layer, {paths: s, bbox: P.bbox(s)}); }
             return solid.get(layer);
         };
+        // Polygon mode: each layer is polygons over hidden vertex points, filled exactly with even-odd
+        // coverage; their outline is transparent (it would draw the bridges between rings).
+        const coord = quantumFormatter(q);
+        const vertexNames = new Map();
+        const vertex = p => {
+            const key = `${p.X},${p.Y}`;
+            let name = vertexNames.get(key);
+            if (!name) {
+                name = `${opts.namePrefix}V${vertexNames.size + 1}`;
+                vertexNames.set(key, name);
+                body.push(`point(${name},${coord(p.X)},${coord(p.Y)}) | hidden label=none`);
+                counts.points++;
+                counts.entries++;
+            }
+            return name;
+        };
+        const emitPolygons = (components, {hex, opacity}) => {
+            for (const part of chunk(components, opts.maxEdges)) {
+                const ring = bridgedRing(part.flat());
+                if (ring.length < 3) continue;
+                const names = ring.map(vertex);
+                counts.edges += edgesOf(part.flat()).length;
+                counts.entries++;
+                counts.polygons++;
+                body.push(`polygon(${opts.namePrefix}S${counts.polygons},${names.length},${names.join(',')}) | color=${hex} opacity=0 label=none fill=${hex}${opacity < 1 ? ` fillOpacity=${fmt(opacity, 3)}` : ''}`);
+            }
+        };
         const laterSolids = (index, box) => layers.slice(index + 1)
             .filter(l => l.kind === 'fill' && l.opacity === 1 && P.overlaps(P.bbox(l.paths), box)).map(solidOf).filter(s => s.paths.length);
         layers.forEach((layer, index) => {
@@ -212,9 +266,10 @@ export function convertSvg(source, options = {}) {
                 // Boolean operations leave slivers; parts smaller than a quarter of a pixel cannot show.
                 let components = P.components(P.clean(P.normalize(layer.paths), cleanDistance)).filter(rings => P.area(rings) * pxArea >= 0.25);
                 if (!components.length) return;
-                checkThin(components);
                 counts.regions++;
                 body.push(`# layer ${counts.regions}: ${layer.hex}${opacityNote(layer.opacity)}${from(layer.labels)}`);
+                if (opts.polygons) return emitPolygons(components, layer);
+                checkThin(components);
                 const outlined = opts.outlines && layer.opacity === 1;
                 const half = outlinePx / 2 * pxInt;
                 let runs = outlined ? toIntPaths(outlineRuns(components.flat(), half, 0.25 * pxInt)) : [];
@@ -272,8 +327,8 @@ export function convertSvg(source, options = {}) {
         for (const g of lineGroups) emitLines(g.paths, g);
         textLines.push(...texts.map(textLine));
     }
-    const {edges: edgeCount, entries, thin, lines: lineEntries, seams: seamEntries, outlines: outlineEntries} = counts;
-    const fillEntries = entries - lineEntries - seamEntries - outlineEntries;
+    const {edges: edgeCount, entries, thin, lines: lineEntries, seams: seamEntries, outlines: outlineEntries, points: pointEntries, polygons: polygonEntries} = counts;
+    const fillEntries = entries - lineEntries - seamEntries - outlineEntries - pointEntries;
     // Equations need Arch's breakpoint detection to drop the jumps along their cuts (flatten mode).
     const equationLines = opts.flatten && lineEntries > 0;
 
@@ -285,23 +340,31 @@ export function convertSvg(source, options = {}) {
         (INFO_NOTES.has(key) ? info : warnings).push(text);
     }
     if (thin) warnings.push(`${thin} part(s) are thinner than Arch's ${fmt(stepPx, 3)} px sampling grid at the saved zoom and may show gaps or vanish; use a higher precision (e.g. --precision ${Math.min(20, opts.precision * 2)}) or zoom in.`);
-    const drawMs = Math.round(edgeCount * MS_PER_EDGE * (opts.precision / 4) ** 2);
+    const drawMs = opts.polygons ? 0 : Math.round(edgeCount * MS_PER_EDGE * (opts.precision / 4) ** 2);
+    if (pointEntries > POLYGON_VERTICES_WARN) warnings.push(`${pointEntries} polygon vertices, each an object in Arch's list: Arch needs a few seconds to open the file. A larger --tolerance or fewer gradient steps gives fewer.`);
     if (drawMs > 3000) warnings.push(`About ${edgeCount} edges in total: Arch may take ~${Math.round(drawMs / 1000)} s per full redraw. A larger --tolerance or fewer gradient steps makes it lighter.`);
     if (!entries && !textLines.length) warnings.push('Nothing visible to convert (everything is white, transparent, hidden or unsupported).');
     if (counts.white) info.push(`White areas are left empty: Arch's canvas is already white there${opts.flatten ? '' : ' (they are cut out of the shapes beneath them, because Arch cannot draw white)'}.`);
 
     const pad = (MARGIN - 1) / 2;
     const w = view.xmax - view.xmin, h = view.ymax - view.ymin;
-    const summary = `${counts.regions} ${opts.flatten ? 'colour region(s)' : 'layer(s)'} in ${fillEntries} inequality entr${fillEntries === 1 ? 'y' : 'ies'}` +
+    const fills = opts.polygons ? `${polygonEntries} polygon(s) over ${pointEntries} hidden vertex point(s)` : `${fillEntries} inequality entr${fillEntries === 1 ? 'y' : 'ies'}`;
+    const summary = `${counts.regions} ${opts.flatten ? 'colour region(s)' : 'layer(s)'} in ${fills}` +
         `${outlineEntries ? `, ${outlineEntries} outline(s)` : ''}${lineEntries ? `, ${lineEntries} line entr${lineEntries === 1 ? 'y' : 'ies'}` : ''}` +
         `${textLines.length ? `, ${textLines.length} text box(es)` : ''}; ${edgeCount} edges.`;
     const header = [
         `@title ${title}`,
         `# Converted from SVG by svg2arch: ${summary}`,
         '# Coordinates are SVG user units with y flipped (Arch y = -SVG y).',
-        '# Each filled shape is cos(pi*(W))/sqrt(D)<0. W counts the edges a ray towards +x crosses',
-        '# (odd inside), and 1/sqrt(D) is about the distance to the nearest edge, so the left side',
-        '# is a signed distance: Arch draws the boundary where it changes sign.',
+        ...(opts.polygons ? [
+            '# Each filled shape is a polygon over hidden vertex points, filled exactly (even-odd, needs Arch 2.0.09+).',
+            '# Its holes and separate parts are joined to its first vertex by bridges, each traversed there and',
+            '# back, which an even-odd fill ignores; the outline is transparent so the bridges never show.'
+        ] : [
+            '# Each filled shape is cos(pi*(W))/sqrt(D)<0. W counts the edges a ray towards +x crosses',
+            '# (odd inside), and 1/sqrt(D) is about the distance to the nearest edge, so the left side',
+            '# is a signed distance: Arch draws the boundary where it changes sign.'
+        ]),
         ...(opts.flatten ? [
             '# Regions never overlap, because older Arch builds do not fill overlapping inequalities in entry order.',
             ...(seamEntries ? ['# Point lists (/-/...) are drawn beneath the fills and only show through seams between regions.'] : [])
@@ -309,10 +372,11 @@ export function convertSvg(source, options = {}) {
             '# Shapes are drawn bottom to top in the order of this file, as the SVG paints them: the @set',
             '# line enables ordered drawing and disables smart colour inversion (needs Arch 2.0.05+).',
             '# RGB colours and opacity are preserved with standard source-over blending, including white.',
-            '# Point lists (/-/...) are drawn exactly: thin strokes, and the outline of each opaque shape',
-            '# half a line width inside it, which gives the sampled fill sharp edges and corners.'
+            ...(opts.polygons ? ['# Point lists (/-/...) draw thin strokes exactly.'] : [
+                '# Point lists (/-/...) are drawn exactly: thin strokes, and the outline of each opaque shape',
+                '# half a line width inside it, which gives the sampled fill sharp edges and corners.'])
         ]),
-        `# ${escapeComment(`Options: tolerance ${opts.tolerance} px, precision ${opts.precision}, gradient steps ${opts.gradientSteps}${opts.flatten ? ', flatten' : ''}${opts.seams ? '' : ', no seams'}${opts.outlines || opts.flatten ? '' : ', no outlines'}.`)}`,
+        `# ${escapeComment(`Options: tolerance ${opts.tolerance} px, precision ${opts.precision}, gradient steps ${opts.gradientSteps}${opts.flatten ? ', flatten' : ''}${opts.polygons ? ', polygons' : ''}${opts.seams ? '' : ', no seams'}${opts.outlines || opts.flatten || opts.polygons ? '' : ', no outlines'}.`)}`,
         ''
     ];
     const footer = [
@@ -326,7 +390,8 @@ export function convertSvg(source, options = {}) {
         script,
         warnings,
         info,
-        stats: {mode: opts.flatten ? 'flatten' : 'ordered', regions: counts.regions, entries, edges: edgeCount, lineEntries, seamEntries, outlineEntries, texts: textLines.length,
+        stats: {mode: opts.flatten ? 'flatten' : 'ordered', fills: opts.polygons ? 'polygon' : 'inequality', regions: counts.regions, entries, edges: edgeCount,
+            lineEntries, seamEntries, outlineEntries, polygonEntries, pointEntries, texts: textLines.length,
             pxPerUnit, quantum: q, estimatedDrawMs: drawMs, viewBox: box}
     };
 }
@@ -335,7 +400,7 @@ export function convertSvg(source, options = {}) {
 export function formatConversion({stats, warnings, info}, {scriptPath} = {}) {
     const s = stats;
     const out = [`Converted: ${s.regions} ${s.mode === 'flatten' ? 'colour region(s)' : 'layer(s) drawn in order'}, ${s.entries} entr${s.entries === 1 ? 'y' : 'ies'}` +
-        ` (${s.outlineEntries ? `${s.outlineEntries} outline(s), ` : ''}${s.seamEntries ? `${s.seamEntries} seam line(s), ` : ''}${s.lineEntries ? `${s.lineEntries} thin-stroke line(s), ` : ''}${s.texts} text box(es)),` +
+        ` (${s.polygonEntries ? `${s.polygonEntries} filled polygon(s) over ${s.pointEntries} hidden vertex point(s), ` : ''}${s.outlineEntries ? `${s.outlineEntries} outline(s), ` : ''}${s.seamEntries ? `${s.seamEntries} seam line(s), ` : ''}${s.lineEntries ? `${s.lineEntries} thin-stroke line(s), ` : ''}${s.texts} text box(es)),` +
         ` ${s.edges} edges; about ${fmt(s.pxPerUnit, 3)} px per SVG unit at the saved zoom` +
         `${s.estimatedDrawMs >= 500 ? `; Arch needs roughly ${fmt(s.estimatedDrawMs / 1000, 2)} s per full redraw` : ''}.`];
     if (scriptPath) out.push(`Scene script: ${scriptPath}`);

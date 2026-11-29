@@ -15,6 +15,7 @@ export const GUIDE_TOPICS = {
     geometry: {about: 'every geometry command, what u means in point(P,host,u), units', headings: ['### Geometry commands', '### What u means', '### Units cheat sheet']},
     animation: {about: 'sliders that move things, @frames frame-by-frame playback', headings: ['### Making things move', '## Frame-by-frame animation']},
     text: {about: '@text canvas text boxes with live values', headings: ['## Canvas text']},
+    mesh: {about: '@mesh: import 3D models (glTF, OBJ, STL, PLY) as a WebGL mesh', headings: ['## WebGL meshes']},
     operators: {about: '@operator JavaScript operators', headings: ['## JavaScript operators']},
     script: {about: '@script global program and the arch.* API', headings: ['## Global program']},
     mistakes: {about: 'the full list of common mistakes', headings: ['## Common mistakes']}
