@@ -6,7 +6,7 @@ Options: fill with polygons (Arch 2.0.09+), inequalities (2.0.05+) or flat regio
 
 ## Install
 
-Download `SVG-to-Arch-<version>-arm64.zip` from the releases (Apple silicon, macOS 14 or later), unzip it and move **SVG to Arch** to Applications. The app is not notarized, so the first time: open it, then System Settings › Privacy & Security › **Open Anyway**. Or run `xattr -dr com.apple.quarantine "/Applications/SVG to Arch.app"`.
+Download `SVG-to-Arch-<version>-arm64.zip` from the releases (Apple silicon; `-x64` for Intel Macs; macOS 14 or later), unzip it and move **SVG to Arch** to Applications. The app is not notarized, so the first time: open it, then System Settings › Privacy & Security › **Open Anyway**. Or run `xattr -dr com.apple.quarantine "/Applications/SVG to Arch.app"`.
 
 The app needs nothing else installed: it bundles Node.js and Playwright's Chromium headless shell (hence ~370 MB).
 
