@@ -22,21 +22,43 @@ ap.add_argument('--parts', default='all')
 ap.add_argument('--view', default='full')
 ap.add_argument('--prec', type=float, default=10, help='implicitPrecision saved in the file (Arch default 4)')
 ap.add_argument('--expansion', type=int, default=0, metavar='N', help="list the N objects whose formulas Arch expands most (expansion.py)")
+ap.add_argument('--no-compact', action='store_true', help='leave the heavy surfaces as written (compact.py rewrites them)')
 args = ap.parse_args()
 PARTS = set(args.parts.split(','))
 def want(p): return 'all' in PARTS or p in PARTS
 
 # ---------------- palette ----------------
-SKIN = '#e5d0cd'        # cool porcelain, as on the sheet
-SKIN_SH = '#d2b6b2'
-HAIR_HI = '#eda077'     # muted coral hair, sampled from the sheet
-HAIR = '#c4623c'
-HAIR_DK = '#ac5232'
-HAIR_LT = '#d4744a'
+# Arch shades a surface by its normal's angle to the camera: colour x (0.3 + cos), so 1.3 face-on (its 3D
+# fragment shader; the light comes from the camera). Any channel above about 196 turns white where a surface
+# faces the camera. Over the face the factor is about 1.22 (1.3 in the front view, 1.14 in the usual 3/4
+# view), so the face's colours are written as the colour to be seen, through unlit().
+LIT = 1.22
+
+
+def unlit(c, k=LIT):
+    """The colour to give a surface for it to be seen as c where Arch lights it by k."""
+    return '#' + ''.join(f'{min(255, round(int(c[i:i + 2], 16) / k)):02x}' for i in (1, 3, 5))
+
+
+def mix(c0, c1, f):
+    """f of the way from colour c0 to c1."""
+    return '#' + ''.join(f'{round(int(c0[i:i + 2], 16) * (1 - f) + int(c1[i:i + 2], 16) * f):02x}' for i in (1, 3, 5))
+
+
+SKIN = unlit('#f8e3db', 1.17)     # the hi-res portrait's skin (#f5e3dd), a touch warmer and lit for 1.17: seen face-on it
+                                  # is the drawing's, and in 3/4 views (lit about 1.12) it stays warm instead of going grey
+SKIN_SH = unlit('#eccfc8', 1.17)  # the shade of her neck on the portrait: light, a little rosier than the face
+HAIR_HI = '#f0aa80'     # the hair's painted shine: a light peach
+HAIR = '#c4623c'        # muted coral hair, sampled from the sheet
+HAIR_DK = '#b65a37'     # the locks' shades, close to the base so the hair reads as clumps of one colour, not stripes
+HAIR_LT = '#cd6c44'
+HAIR_GLOSS = '#ffdcbc'  # the bright core of a highlight on the hair
+HAIR_LINE = '#a54b2c'   # the soft strand line down a clump
+HAIR_SHADE = '#a9492b'  # painted shade on the hair: a deeper, redder orange, never brown-grey
 HAIR_SH = '#8c3e24'
 CREAM = '#f3e9d8'
 CREAM_DK = '#e3d3bb'
-BLACK = '#1f1b22'
+BLACK = '#211c1b'
 GOLD = '#d9a441'
 GOLD_DK = '#b8862e'
 ORANGE = '#e8661c'
@@ -47,6 +69,8 @@ BROWN_DK = '#3a1f16'
 LACE = '#9a5a2e'
 
 sc = Scene('Claude Chan')
+# surfaces to rewrite as short polynomials at the end (compact.py), so that the file opens faster: {ref or regex: spec}
+COMPACT = {}
 
 sc.comment("""Claude Chan (Claude娘, orange hair and chrysanthemum motif) as a static 3D figure.
 Built from her design sheet: front/side/back views, outfit pieces and accessories.
@@ -119,6 +143,37 @@ n petals of length R, cupped upward by cu, turned by ro; a ridge runs along each
     sc.func('fa(r,w,n,sz,ro)', 'sz*r*(0.28+0.72*fpr(w,n,ro))*cos(w)')
     sc.func('fb(r,w,n,sz,ro)', 'sz*r*(0.28+0.72*fpr(w,n,ro))*sin(w)')
     sc.func('fc(r,w,n,sz,cu,ro)', 'sz*(cu*r^2+0.07*r*fpr(w,n,ro)^3)')
+    sc.func('fpq(w,n,ro)', 'abs(cos(n*(w-ro)/2))^0.32')
+    sc.func('fqa(r,w,n,sz,ro)', 'sz*(0.12+0.88*r)*(0.42+0.58*fpq(w,n,ro))*cos(w)')
+    sc.func('fqb(r,w,n,sz,ro)', 'sz*(0.12+0.88*r)*(0.42+0.58*fpq(w,n,ro))*sin(w)')
+    sc.func('fqc(r,w,n,sz,cu,ro)', 'sz*(cu*r^2+0.05*r*cos(n*(w-ro)/2)^2)')
+
+
+# The hair flower and the brooch, as the hi-res portrait draws them: copper petals in two staggered rings of 18 and a
+# small inner ring, broad and round-tipped with a raised centre line, outlined in dark copper, round a domed button.
+FLOWER_COLS = ('#b85f2c', '#c86f36', '#d6823f', '#c27634', '#5e2c14')     # outer, middle, inner ring, button, outline
+
+
+def copper_flower(C, n_dir, R, ref, up=(0, 0, 1), cols=FLOWER_COLS, flat=False):
+    """A 3D chrysanthemum facing n_dir (flat: an embroidered one, one ring of petals). Arch meshes a surface with at most
+    31 steps a side at precision 10, so each ring is drawn in sectors of a few petals (about 8 steps a petal), each
+    sector starting and ending in a notch: in one surface the petals came out as spikes."""
+    flower_funcs()
+    fr = frame(n_dir, up)
+    rings = (((16, 1.07, 0.02, -0.004, 4, cols[4]), (16, 1.0, 0.02, 0.0, 4, cols[0])) if flat else
+             ((18, 1.06, 0.14, -0.035, 6, cols[4]), (18, 1.0, 0.14, 0.0, 6, cols[0]), (18, 0.8, 0.26, 0.05, 6, cols[1]), (12, 0.55, 0.45, 0.1, 2, cols[2])))
+    for li, (n, sz, cu, lift, nsec, col) in enumerate(rings):
+        ro = 0.0 if li < 2 else (math.pi / 18 if li == 2 else 0.12)
+        Cl = add(C, mul(fr[2], lift * R))
+        L = (f"fqa(r,w,{n},{fmt(R * sz)},{fmt(ro)})", f"fqb(r,w,{n},{fmt(R * sz)},{fmt(ro)})", f"fqc(r,w,{n},{fmt(R * sz)},{fmt(cu)},{fmt(ro)})")
+        for k in range(nsec):
+            w0 = ro + math.pi / n + 2 * math.pi * k / nsec
+            sc.surface(place(L, Cl, fr), ('r', 0, 1), ('w', w0, w0 + 2 * math.pi / nsec), col, f'{ref}{"OMIP"[li]}{k + 1}', ('dir', fr[2]))
+    Cc = add(C, mul(fr[2], (0.01 if flat else 0.12) * R))
+    L = (f"{fmt(0.2 * R)}*sin(u)*cos(v)", f"{fmt(0.2 * R)}*sin(u)*sin(v)", f"{fmt((0.04 if flat else 0.13) * R)}*cos(u)")
+    sc.surface(place(L, Cc, fr), ('u', 0, 'pi'), ('v', 0, '2*pi'), cols[3], f'{ref}Mid', 'closed')
+    torus(Cc, fr, 0.205 * R, 0.022 * R, cols[4], f'{ref}MidRing')
+    return fr
 
 
 def flower(C, n_dir, R, ref, up=(0, 0, 1), colors=(ORANGE, ORANGE_LT, AMBER, GOLD), layers=3, flat=False):
@@ -165,6 +220,31 @@ def bow(C, fr, size, ref, color=BLACK, rim=GOLD, loops=((1, 0.25), (-1, -0.25)),
         ellipsoid(add(C, mul(c, te * 0.3)), (he * 0.42, he * 0.5, te * 1.15), color, f'{ref}Knot', fr=fr)
 
 
+def satin_bow(K, fr, loops, ref, color=BLACK):
+    """A bow tied from a ribbon: each loop is the ribbon folded back on itself, seen face-on from the front. fr = (a, b,
+    c): a across the bow, b up, c toward the viewer. loops: (angle from a toward b, length, half-width at its end,
+    depth, droop). Each loop runs out along its axis on the front, round its end and back behind, pinched at the
+    knot and widest at the end, with a soft fold across it."""
+    a, b, c = fr
+    for k, (ang, le, wd, dp, droop) in enumerate(loops):
+        ax = unit(add(mul(a, math.cos(ang)), mul(b, math.sin(ang))))
+        bx = unit(cross(c, ax))
+        Xs = "((1-cos(th))/2)"
+        X = f"{fmt(le)}*{Xs}"
+        Y = f"{fmt(dp)}*sin(th)*(0.3+0.7*{Xs})+0.014*q*q"
+        W = f"{fmt(wd)}*(0.26+0.74*sin(1.5708*{Xs})^0.7)*(1-0.28*{Xs}^8)*q"     # bulging edges, rounded at the end
+        D = f"{fmt(droop)}*{Xs}^2"
+        xyz = tuple(f"{fmt(K[i])}+{fmt(ax[i])}*({X})+{fmt(c[i])}*({Y})+{fmt(bx[i])}*({W}-{D})" for i in range(3))
+        sc.surface(xyz, ('th', 0, '2*pi'), ('q', -1, 1), color, f'{ref}Loop{k + 1}', ('point', add(K, mul(ax, le * 0.5))))
+        # a soft fold down the loop's front, drawn as a lighter line on the satin
+        fx = tuple(f"{fmt(K[i])}+{fmt(ax[i])}*{fmt(le)}*((1-cos(t))/2)+{fmt(c[i])}*({fmt(dp)}*sin(t)*(0.3+0.7*(1-cos(t))/2)+0.006)"
+                   f"+{fmt(bx[i])}*({fmt(0.15 * wd)}*sin(1.5708*(1-cos(t))/2)-{fmt(droop)}*((1-cos(t))/2)^2)" for i in range(3))
+        sc.curve(fx, ('t', 0.5, 2.6), '#5a5250', f'{ref}Fold{k + 1}', thickness=2)
+    # the knot: a short band wrapped round the middle
+    L = (f"0.055*sin(u)*cos(v)", f"0.07*sin(u)*sin(v)*0.9", f"0.045*cos(u)")
+    sc.surface(place(L, add(K, mul(c, 0.02)), (a, b, c)), ('u', 0, 'pi'), ('v', 0, '2*pi'), color, f'{ref}Knot', 'closed')
+
+
 def ribbon(pts, width, color, ref, facing, twist=0.0, vcut=0.18, rim=None):
     """Flat ribbon along a Bezier centre line; q across the width; V-cut end."""
     cx_, cy_, cz_ = bezier_poly(pts)
@@ -182,9 +262,30 @@ def ribbon(pts, width, color, ref, facing, twist=0.0, vcut=0.18, rim=None):
         sc.surface(xyz, ('s', 0, 1), ('q', -1, 1), rim, ref + 'Rim', ('dir', facing))
 
 
-def tassel(top, length, color, ref, r=0.05, knob=GOLD):
-    """Cord top -> knob -> tassel cone with fine threads, hanging straight down."""
+def tassel(top, length, color, ref, r=0.05, knob=GOLD, beads=False):
+    """Cord top -> knob -> tassel cone with fine threads, hanging straight down. beads: as the hi-res portrait draws
+    the earrings and the ornament's tassel: a short cord, a string of graduated gold beads, a gold cap and cream silk
+    threads (color) bound by a gold band."""
     x, y, z = top
+    if beads:
+        zc = z
+        capsule((x, y, z), (x, y, z - 0.1 * length), 0.006, 0.006, knob, ref + 'Cord')
+        zc -= 0.1 * length
+        for k, f in enumerate((0.42, 0.75, 0.42, 0.95)):
+            rb = r * f
+            ellipsoid((x, y, zc - rb), (rb, rb, rb), knob, f'{ref}Bead{k + 1}')
+            zc -= 2 * rb * 0.96
+        # the cap: a bell over the top of the threads
+        hc = r * 0.9
+        sc.surface((f"{fmt(x)}+{fmt(r * 0.35)}*(1+1.3*s^1.5)*cos(w)", f"{fmt(y)}+{fmt(r * 0.35)}*(1+1.3*s^1.5)*sin(w)", f"{fmt(zc)}-{fmt(hc)}*s"),
+                   ('s', 0, 1), ('w', 0, '2*pi'), knob, ref + 'Cap', ('tube', 'u'))
+        zt = zc - hc * 0.85
+        Lt = length - (z - zt)
+        X = f"{fmt(x)}+{fmt(r * 0.72)}*(1+0.25*s)*(1+0.035*cos(9*w))*cos(w)"
+        Y = f"{fmt(y)}+{fmt(r * 0.72)}*(1+0.25*s)*(1+0.035*cos(9*w))*sin(w)"
+        sc.surface((X, Y, f"{fmt(zt)}-{fmt(Lt)}*s*(1-0.04*(1+cos(5*w+1))*s^4)"), ('s', 0, 1), ('w', 0, '2*pi'), color, ref, ('tube', 'u'))
+        torus((x, y, zt - 0.18 * Lt), ((1, 0, 0), (0, 1, 0), (0, 0, 1)), r * 0.78, r * 0.07, knob, ref + 'Band')
+        return
     capsule((x, y, z), (x, y, z - 0.25 * length), 0.008, 0.008, knob, ref + 'Cord')
     zk = z - 0.25 * length
     ellipsoid((x, y, zk - 0.04), (r * 0.75, r * 0.75, r * 0.85), knob, ref + 'Knob')
@@ -200,14 +301,14 @@ def tassel(top, length, color, ref, r=0.05, knob=GOLD):
 run('outfit.py')
 if want('earrings'):
     sc.blank()
-    sc.note('Gold tassel earrings')
+    sc.note('Earrings: gold beads and cream tassels')
     for side, tag in ((1, 'L'), (-1, 'R')):
         lobe = sc.turn_point(EAR_LOBES[tag], (HEAD_TURN['pivot'], HEAD_TURN['axis'], HEAD_TURN['angle'], None, HEAD_SCALE))
         k = HEAD_SCALE
-        top = (lobe[0] + 0.01 * side * k, lobe[1], lobe[2] - 0.04 * k)
+        top = (lobe[0] + 0.07 * side * k, lobe[1] - 0.02, lobe[2] - 0.04 * k)     # hooked through the lobe's outer edge, clear of the cheek's hair
         torus(add(top, (0, 0, -0.03 * k)), ((0, 1, 0), (0, 0, 1), (1, 0, 0)), 0.03 * k, 0.007 * k, GOLD, f'earHoop{tag}')
-        ellipsoid((top[0], top[1], top[2] - 0.1 * k), (0.045 * k,) * 3, GOLD, f'earBead{tag}')
-        tassel((top[0], top[1], top[2] - 0.15 * k), 0.4 * k, GOLD, f'earTassel{tag}', r=0.035 * k)
+        # as on the hi-res portrait: gold beads, a gold cap and a cream tassel, hanging to below the jaw
+        tassel((top[0], top[1], top[2] - 0.06 * k), 0.68 * k, CREAM, f'earTassel{tag}', r=0.05 * k, beads=True)
 
 if want('hair') or want('ornament'):
     run('hair.py')
@@ -215,24 +316,37 @@ if want('head') and not want('hair'):
     with sc.turned(**HEAD_TURN):
         draw_brows([])          # no hair: the brows on the skin only
 
+# The ornament's hanging parts lie on the hair: their centre lines (Bezier control points in the head's frame; the
+# tails with their half-widths) and the tassel's top (world). ornament_drape.py works them out from the hair as drawn,
+# keeping where the portrait's view sees them, and rewrites these lines: run it after changing the hair under them.
+ORN_TAILS = ((((1.04, -0.18, 11.73), (1.031, -0.382, 11.676), (0.977, 0.198, 11.458), (0.965, 0.133, 11.368), (0.967, -0.162, 11.323), (0.939, 0.085, 11.16), (0.934, 0.036, 11.058)), 0.08),
+             (((1.04, -0.18, 11.73), (1.086, -0.405, 11.685), (1.102, -0.062, 11.52), (1.136, -0.001, 11.407), (1.175, 0.053, 11.294), (1.196, 0.377, 11.121), (1.244, 0.349, 11.018)), 0.075))
+ORN_RIBBONS = (((1.04, -0.13, 11.71), (0.985, 0.551, 11.405), (1.051, -0.548, 11.497), (0.958, 0.69, 11.038), (0.998, -0.167, 11.011), (0.992, 0.217, 10.778), (1.021, 0.138, 10.574)),
+               ((1.04, -0.13, 11.71), (1.018, 0.635, 11.408), (1.106, -0.696, 11.486), (1.023, 1.078, 10.972), (1.128, -0.072, 11.051), (1.131, 0.49, 10.688), (1.188, 0.48, 10.423)))
+ORN_TASSEL_TOP = (0.9316, 0.0236, 11.2855)
+RIBBON_FACE = (0.55, -0.8, 0.1)     # the cream ribbons lie on the hair behind her ear, facing out and forward (head frame)
+RIBBON_W = 0.11          # the cream ribbons' half-width: wide chiffon, showing beside and below the black tails as drawn
+
 if want('ornament'):
     sc.blank()
     sc.note('Hair ornament: chrysanthemum on a black bow, cream ribbons, gold tassel')
     C, nrm = ORN_P, ORN_N
+    # As on the hi-res portrait, seen from its viewpoint (positions in the head's frame, solved so that each lands where
+    # the portrait draws it): the flower at the side of the head level with her temple, a compact black bow under it
+    # standing out from the hair, two wide black tails edged in gold hanging to her jaw, two cream ribbons behind them
+    # hanging past it, and a gold tassel. The tails, ribbons and tassel lie on the hair (ORN_TAILS, above).
+    view = (0.059, -0.978, 0.202)                  # toward the portrait's viewer
+    K = (1.04, -0.16, 11.76)                       # the bow's knot, standing out in front of the falling hair
     with sc.turned(**HEAD_TURN):
-        fr = frame(nrm, (0, 0, 1))
-        # bow behind the flower: loops up-back and down-front, gold rims
-        bow_axis = unit(add(mul(fr[1], 1.0), mul(fr[0], 0.35)))
-        bfr = frame_ab(bow_axis, nrm)
-        bow(add(C, mul(nrm, -0.07)), bfr, (0.42, 0.17, 0.06), 'hairBow')
-        # ribbon tails hanging from under the flower
-        base = add(C, (0.03, 0.0, -0.15))
-        face = unit((1, -0.35, 0))
-        ribbon([base, add(base, (0.1, -0.04, -0.42)), add(base, (0.09, -0.1, -0.92))], 0.06, CREAM, 'hairRibbon1', face, rim=GOLD)
-        ribbon([add(base, (0.02, 0.08, 0)), add(base, (0.13, 0.1, -0.38)), add(base, (0.15, 0.15, -0.76))], 0.068, BLACK, 'hairRibbon2', face, rim=GOLD)
-        flower(C, nrm, 0.29, 'hairFlower')
-        tassel_top = sc.turn_point(add(C, (0.05, -0.07, -0.19)))
-    tassel(tassel_top, 0.64 * HEAD_SCALE, GOLD, 'hairTassel', r=0.043 * HEAD_SCALE)     # the tassel hangs straight down
+        a_ = unit((1, 0, 0.35)); c_ = unit(view); b_ = unit(cross(c_, a_))
+        # a large satin bow as drawn: one loop sweeping up and back over the hair, one out and down, both wide at the end
+        satin_bow(K, (a_, b_, c_), ((0.5, 0.32, 0.12, 0.07, 0.03), (math.pi + 0.6, 0.27, 0.105, 0.065, -0.02)), 'hairBow', color='#2a2321')
+        for k, (pts, w_) in enumerate(ORN_TAILS):
+            ribbon(pts, w_, BLACK, f'hairTail{k + 1}', c_, rim=GOLD)
+        for k, pts in enumerate(ORN_RIBBONS):
+            ribbon(pts, RIBBON_W, CREAM, f'hairRibbon{k + 1}', unit(RIBBON_FACE), vcut=0.08)
+        copper_flower(C, nrm, 0.33, 'hairFlower')
+    tassel(ORN_TASSEL_TOP, 0.62, CREAM, 'hairTassel', r=0.05 * HEAD_SCALE, beads=True)     # the tassel hangs straight down
 
 # =====================================================================
 #  VIEW
@@ -259,6 +373,27 @@ st = '@set showAxes=false gridStyle=hidden'
 if args.prec:
     st += f' implicitPrecision={fmt(args.prec)}'
 sc.raw(st)
+if not args.no_compact:
+    import compact
+    # The face's surfaces paste in the face's depth (fy) and the head's turn: each costs about as much to open as a
+    # whole lock. Each may move by no more than a quarter of the gap above what it lies on: the layered lip decals
+    # lie 0.0004 apart (0.0001), the lashes, nose and smile decals and the skin under them at least 0.0014 above or
+    # below one another (0.0003), the translucent shades 0.0056 above the skin (0.001).
+    COMPACT.update({
+        r'lip\w*': dict(tol=0.0001, deg=(24, 24), split=4),
+        r'(lash\w*|smile\w*|nose\w*|flush\w*|cheek(Left|Right)|faceEye\w*|faceBrow\w*)': dict(tol=0.0003, deg=(24, 24), split=4),
+        r'(shade\w*|lidShadow\w*|blush\w*)': dict(tol=0.001, deg=(24, 24), split=4),
+    })
+    if want('hair'):
+        # the locks on the head (each pastes the head's turn and its lock functions in at every use): as its section
+        # (cos w and the crescent lcs w) times polynomials along it, cut where the lock's formula creases (t 0.04,
+        # where it reaches full thickness, and T0, where it leaves the dome), within 0.001 (seams under 0.002); the
+        # long ones gain too little that way and stay as they are
+        COMPACT.update({
+            r'(tuckR?|side[LR]|back|backU|backT|earBackLock)\d+': dict(tol=0.001, basis=('w', 'cos(w)', 4, 'lcs(w)', 1), split=6,
+                                                                      cuts={'t': [0.04, T0]}),
+        })
+    compact.compact_lines(sc.out, COMPACT, log=lambda s: print(s, file=sys.stderr))
 open(args.o, 'w').write(sc.text())
 import expansion
 expansion.report(sc.text(), args.expansion)

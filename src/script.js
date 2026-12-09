@@ -14,7 +14,7 @@
 export const PLAY_MODES = {pingpong: 0, bounce: 0, forward: 1, loop: 1, reverse: 2, backward: 2, once: 3, 'once-reverse': 4};
 export const DASHES = ['solid', 'long', 'short', 'dotted'];
 export const PERSISTED_SETTINGS = ['showAxes', 'showAxisNumbers', 'showPointLabels', 'gridStyle', 'tmin', 'tmax',
-    'geometryMeasurementDisplay', 'showHiddenMath', 'showHiddenGeo', 'implicitPrecision', 'autoBreakpointDetection', 'orderedDrawing', 'smartColorInversion'];
+    'geometryMeasurementDisplay', 'showHiddenMath', 'showHiddenGeo', 'implicitPrecision', 'autoBreakpointDetection', 'orderedDrawing', 'smartColorInversion', 'coordinateLocked'];
 
 const NAMED_COLORS = {
     red: '#e53935', orange: '#fb8c00', yellow: '#fdd835', green: '#43a047', teal: '#00897b', cyan: '#00acc1',
@@ -74,7 +74,7 @@ export function parseColor(value, line) {
     throw new ScriptError(line, `Invalid color "${value}". Use a name (${Object.keys(NAMED_COLORS).join(', ')}), #rrggbb, or hsb(h,s,b) (0..100 or math expressions).`);
 }
 
-// Keep expressions as strings for Arch 2.0.05's own style evaluator; do not evaluate JS here.
+// Keep expressions as strings for Arch's own style evaluator (2.0.05+); do not evaluate JS here.
 function styleValue(raw, line, name, min, max) {
     const text = raw.trim();
     if (!text) throw new ScriptError(line, `${name} needs a number or math expression.`);
@@ -108,7 +108,7 @@ function tokenizeOptions(text, line) {
     return out;
 }
 
-const OBJECT_OPTIONS = ['ref', 'color', 'opacity', 'thickness', 'hidden', 'visible', 'dash', 'label',
+const OBJECT_OPTIONS = ['ref', 'color', 'opacity', 'thickness', 'hidden', 'visible', 'dash', 'label', 'fill', 'fillOpacity',
     'min', 'max', 'step', 'mode', 'play', 'fixed', 'frame'];
 
 function parseObjectOptions(text, line, {allowRef = true} = {}) {
@@ -139,6 +139,23 @@ function parseObjectOptions(text, line, {allowRef = true} = {}) {
             break;
         }
         case 'hidden': style.visible = false; break;
+        // Polygon fill (Arch 2.0.09+): saved as a fixed colour, so no math expressions here.
+        case 'fill': {
+            const v = need();
+            if (v.trim().toLowerCase() === 'none') { style.fill = null; break; }
+            const c = parseColor(v, line);
+            if (Object.values(c).some(x => typeof x !== 'number'))
+                throw new ScriptError(line, 'fill takes a fixed colour (a name, #rrggbb, or hsb(h,s,b) with numbers): Arch cannot animate a polygon fill.');
+            style.fill = c;
+            break;
+        }
+        case 'fillopacity': {
+            const o = Number(need());
+            if (!Number.isFinite(o) || o < 0 || o > 1)
+                throw new ScriptError(line, 'fillOpacity must be a number from 0 to 1 (Arch cannot animate a polygon fill).');
+            style.fillOpacity = o;
+            break;
+        }
         case 'visible': {
             const v = (raw ?? 'true').toLowerCase();
             if (!['true', 'false'].includes(v)) throw new ScriptError(line, 'visible must be true or false.');
@@ -177,7 +194,59 @@ function parseObjectOptions(text, line, {allowRef = true} = {}) {
             throw new ScriptError(line, `Unknown option "${key}". Allowed: ${OBJECT_OPTIONS.join(', ')}.`);
         }
     }
+    if (style.fill === null && style.fillOpacity !== undefined) throw new ScriptError(line, 'fill=none leaves nothing for fillOpacity to apply to.');
     return {ref, style, slider, fixed, frame};
+}
+
+// @mesh <file> [fit=s | scale=k] [move=x,y,z] [up=y|z] [color=c] [shade=on|off] [opacity=o] [hidden]
+// A 3D model (glTF/GLB, OBJ, STL, PLY, or JSON) becomes a layer of Arch's WebGL mesh (Arch 2.0.09+, 3D view).
+// The file path is relative to the script; quote it if it has spaces.
+export const MESH_OPTIONS = ['fit', 'scale', 'move', 'up', 'color', 'shade', 'opacity', 'hidden'];
+function parseMesh(text, line) {
+    const m = /^\s*(?:"([^"]+)"|(\S+))(.*)$/s.exec(text);
+    if (!m) throw new ScriptError(line, '@mesh needs a model file: @mesh model.glb fit=8');
+    const path = m[1] ?? m[2], mesh = {};
+    const number = (key, raw, positive) => {
+        const v = Number(raw);
+        if (!Number.isFinite(v) || (positive && v <= 0)) throw new ScriptError(line, `${key} must be a ${positive ? 'positive ' : ''}number.`);
+        return v;
+    };
+    for (const [key, raw] of tokenizeOptions(m[3], line)) {
+        const k = key.toLowerCase();
+        if (k === 'hidden') { mesh.hidden = true; continue; }
+        if (!MESH_OPTIONS.includes(k)) throw new ScriptError(line, `Unknown @mesh option "${key}". Allowed: ${MESH_OPTIONS.join(', ')}.`);
+        if (raw === null || raw === '') throw new ScriptError(line, `@mesh option ${key} needs a value.`);
+        if (k === 'fit' || k === 'scale') mesh[k] = number(k, raw, true);
+        else if (k === 'opacity') {
+            mesh.opacity = number(k, raw);
+            if (mesh.opacity < 0 || mesh.opacity > 1) throw new ScriptError(line, 'opacity must be between 0 and 1.');
+        } else if (k === 'move') {
+            const parts = raw.split(',');
+            if (parts.length !== 3) throw new ScriptError(line, 'move needs x,y,z, e.g. move=0,0,2');
+            mesh.move = parts.map(v => number('move', v));
+        } else if (k === 'up') {
+            if (!['y', 'z'].includes(raw.toLowerCase())) throw new ScriptError(line, 'up must be y or z (the axis that points up in the model file).');
+            mesh.up = raw.toLowerCase();
+        } else if (k === 'shade') {
+            const v = raw.toLowerCase();
+            if (!['on', 'off', 'true', 'false'].includes(v)) throw new ScriptError(line, 'shade must be on or off.');
+            mesh.shade = v === 'on' || v === 'true';
+        } else if (k === 'color') mesh.color = rgbHex(raw, line);
+    }
+    if (mesh.fit !== undefined && mesh.scale !== undefined) throw new ScriptError(line, 'Use fit= or scale=, not both.');
+    return {path, mesh};
+}
+
+// A mesh colour is fixed RGB: a name, #rrggbb, or hsb(h,s,b) with numbers.
+function rgbHex(value, line) {
+    const v = value.trim().toLowerCase();
+    if (NAMED_COLORS[v]) return NAMED_COLORS[v];
+    if (/^#[0-9a-f]{6}$/.test(v)) return v;
+    const c = parseColor(value, line);
+    if (Object.values(c).some(x => typeof x !== 'number')) throw new ScriptError(line, 'A mesh colour must be fixed: a name, #rrggbb, or hsb(h,s,b) with numbers.');
+    const [h, s, b] = [c.h * 3.6, c.s / 100, c.b / 100];
+    const f = n => { const k = (n + h / 60) % 6; return b - b * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return '#' + [f(5), f(3), f(1)].map(x => Math.round(255 * x).toString(16).padStart(2, '0')).join('');
 }
 
 function parseRange(value, line, axis) {
@@ -424,6 +493,9 @@ export function parseScript(source) {
             case 'frames':
                 steps.push({kind: 'frames', line, frames: parseFrames(rest2, line)});
                 continue;
+            case 'mesh':
+                steps.push({kind: 'mesh', line, ...parseMesh(rest2, line)});
+                continue;
             case 'style': {
                 const bar = optionBar(rest2);
                 const target = (bar < 0 ? rest2 : rest2.slice(0, bar)).trim();
@@ -434,7 +506,7 @@ export function parseScript(source) {
                 continue;
             }
             default:
-                throw new ScriptError(line, `Unknown directive "${text.split(/\s/)[0]}". Use @title, @view, @set, @style, @text, @frames, @operator or @script.`);
+                throw new ScriptError(line, `Unknown directive "${text.split(/\s/)[0]}". Use @title, @view, @set, @style, @text, @frames, @mesh, @operator or @script.`);
             }
         }
         text = stripComment(text);

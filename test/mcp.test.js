@@ -23,9 +23,9 @@ after(async () => {
 
 const textOf = result => result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
 
-test('lists the six tools with instructions', async () => {
+test('lists the seven tools with instructions', async () => {
     const {tools} = await client.listTools();
-    assert.deepEqual(tools.map(t => t.name).sort(), ['arch_build', 'arch_check', 'arch_decompile', 'arch_guide', 'arch_svg', 'arch_svg_animation']);
+    assert.deepEqual(tools.map(t => t.name).sort(), ['arch_build', 'arch_check', 'arch_decompile', 'arch_guide', 'arch_mesh', 'arch_svg', 'arch_svg_animation']);
     assert.match(client.getInstructions(), /arch_guide/);
     assert.match(client.getInstructions(), /arch_svg/);
     assert.match(client.getInstructions(), /timeout_seconds/);
@@ -104,19 +104,45 @@ test('arch_svg converts an SVG and writes the scene script and save file', async
         '<rect x="4" y="4" width="6" height="6" fill="#457b9d" filter="url(#none)"/></svg>';
     const result = await client.callTool({name: 'arch_svg', arguments: {svg, output_path: 'out/squares.txt', screenshot: false, timeout_seconds: 60, lean: true}});
     assert.equal(result.isError, false, textOf(result));
-    // The upper square is stacked on the lower one, both whole: 4 edges each.
-    assert.match(textOf(result), /Converted: 2 layer\(s\) drawn in order, 4 entries \(2 outline\(s\).* 8 edges/);
+    // The upper square is stacked on the lower one, both whole: 4 edges each, filled polygons by default.
+    assert.match(textOf(result), /Converted: 2 layer\(s\) drawn in order, 10 entries \(2 filled polygon\(s\) over 8 hidden vertex point\(s\).* 8 edges/);
     assert.match(textOf(result), /filters are ignored/);
     assert.match(textOf(result), /OK: wrote .*squares\.txt/);
     assert.match(textOf(result), /Lean: left out the expanded formulas of 0 object\(s\)/);
     const save = JSON.parse(readFileSync(join(dir, 'out/squares.txt'), 'utf8'));
     assert.equal(save.name, 'Two squares');
-    assert.ok(save.entries.some(e => e.sign === '<'));
+    assert.deepEqual(save.entries.filter(e => e.geometryType === 'polygon').map(e => e.gammaPolygonFill.a), [0, 0]);
     assert.equal(save.orderedDrawingEnabled, true);
+    assert.match(readFileSync(join(dir, 'out/squares.arch'), 'utf8'), /^polygon\(S1,4,/m);
+    const ineq = await client.callTool({name: 'arch_svg', arguments: {svg, output_path: 'out/squares-ineq.txt', polygons: false, screenshot: false}});
+    assert.equal(ineq.isError, false, textOf(ineq));
+    assert.match(textOf(ineq), /Converted: 2 layer\(s\) drawn in order, 4 entries \(2 outline\(s\).* 8 edges/);
+    assert.ok(JSON.parse(readFileSync(join(dir, 'out/squares-ineq.txt'), 'utf8')).entries.some(e => e.sign === '<'));
+    assert.match(readFileSync(join(dir, 'out/squares-ineq.arch'), 'utf8'), /^cos\(pi\*/m);
     const flat = await client.callTool({name: 'arch_svg', arguments: {svg, check: true, flatten: true, screenshot: false}});
     assert.match(textOf(flat), /Converted: 2 colour region\(s\)/);
-    assert.match(readFileSync(join(dir, 'out/squares.arch'), 'utf8'), /^cos\(pi\*/m);
     const missing = await client.callTool({name: 'arch_svg', arguments: {svg}});
+    assert.equal(missing.isError, true);
+});
+
+test('arch_mesh imports a model; scripts with @mesh build, and decompile keeps the mesh', async () => {
+    writeFileSync(join(dir, 'tri.json'), JSON.stringify({positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], indices: [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]}));
+    const result = await client.callTool({name: 'arch_mesh', arguments: {mesh_path: 'tri.json', output_path: 'out/tri.txt', color: 'teal', screenshot: false}});
+    assert.equal(result.isError, false, textOf(result));
+    assert.match(textOf(result), /tri\.json \(JSON\): 1 layer\(s\), \d+ vertices, 4 triangles/);
+    assert.match(readFileSync(join(dir, 'out/tri.arch'), 'utf8'), /^@mesh \.\.\/tri\.json fit=10 color=teal$/m);
+    const save = JSON.parse(readFileSync(join(dir, 'out/tri.txt'), 'utf8'));
+    assert.equal(save.webglMesh.faces, 4);
+    assert.equal(save.is3DMode, true);
+    // A script given by path finds its @mesh files beside it; script text, in the working directory.
+    writeFileSync(join(dir, 'out/scene.arch'), '@view 3d\n@mesh ../tri.json scale=3\nz=0');
+    const byPath = await client.callTool({name: 'arch_check', arguments: {script_path: 'out/scene.arch', screenshot: false}});
+    assert.equal(byPath.isError, false, textOf(byPath));
+    const byText = await client.callTool({name: 'arch_check', arguments: {script: '@view 3d\n@mesh tri.json', screenshot: false}});
+    assert.equal(byText.isError, false, textOf(byText));
+    const decompiled = await client.callTool({name: 'arch_decompile', arguments: {save_path: 'out/tri.txt'}});
+    assert.match(textOf(decompiled), /^@mesh \/\S+\/out\/tri\.txt$/m);    // the save file, by absolute path
+    const missing = await client.callTool({name: 'arch_mesh', arguments: {mesh_path: 'tri.json'}});
     assert.equal(missing.isError, true);
 });
 
@@ -126,7 +152,8 @@ test('arch_svg_animation builds sampled frames and respects check mode', async (
     const built = await client.callTool({name: 'arch_svg_animation', arguments: {...args, output_path: 'out/animated.txt'}});
     assert.equal(built.isError, false, textOf(built));
     const save = JSON.parse(readFileSync(join(dir, 'out/animated.txt'), 'utf8'));
-    assert.deepEqual(save.entries.map(e => e.displayFrame), [1, 2]);
+    assert.deepEqual(save.entries.filter(e => e.geometryType === 'polygon').map(e => [e.name, e.displayFrame]), [['F1S1', 1], ['F2S1', 2]]);
+    assert.deepEqual([...new Set(save.entries.map(e => e.displayFrame))], [1, 2]);
     assert.match(readFileSync(join(dir, 'out/animated.arch'), 'utf8'), /@frames total=2 fps=2 current=1/);
     const check = await client.callTool({name: 'arch_svg_animation', arguments: {...args, check: true, output_path: 'out/check-animation.txt'}});
     assert.equal(check.isError, false, textOf(check));

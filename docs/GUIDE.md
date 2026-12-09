@@ -2,7 +2,7 @@
 
 Arch is a GeoGebra-like graphing calculator. You describe a figure as a **scene script**. The tool runs it in the real Arch engine and writes an Arch save file (`.txt`, JSON) that users open with Arch's *Open file* button.
 
-Reference baseline: bundled Arch 2.0.05 (`appVersion=20005`), arch-core revision `18982f5` (2026-11-18). Checked against its embedded `skillLibrary`, parser and APIs; browser-Agent tool names are not scene-script directives.
+Reference baseline: bundled Arch 2.1.04 (`appVersion=20104`), arch-core revision `7c91ca0` (2026-12-09). Checked against its embedded `skillLibrary`, parser and APIs; browser-Agent tool names are not scene-script directives.
 
 **Never write save-file JSON by hand.** It contains parser-computed fields. Always go through the tool.
 
@@ -12,7 +12,8 @@ Reference baseline: bundled Arch 2.0.05 (`appVersion=20005`), arch-core revision
 2. Check it (`arch_check` / `arch-build --check`). Read every error and warning, verify the computed values in the object list, and look at the screenshot.
 3. Fix and re-check until clean, then build (`arch_build` / `arch-build scene.arch -o out.txt`).
 4. To change an existing save file: decompile it (`arch_decompile` / `arch-build --decompile`), edit the script, rebuild.
-5. To turn an SVG picture into an Arch file, use `arch_svg` / `svg2arch drawing.svg` rather than writing a script: it fills every shape with inequalities, stacked in the SVG's painting order, and writes both the script and the save file.
+5. To turn an SVG picture into an Arch file, use `arch_svg` / `svg2arch drawing.svg` rather than writing a script: it fills every shape with an exact polygon (Arch 2.0.09+; `--no-polygons` / `polygons: false` gives inequalities for older Arch), stacked in the SVG's painting order, and writes both the script and the save file.
+6. To bring a 3D model (glTF/GLB, OBJ, STL, PLY) into Arch, use `arch_mesh` / `mesh2arch model.glb`, or an `@mesh` line in a script (see WebGL meshes).
 
 The build stops with errors (and writes nothing) for syntax errors, unknown object names, renamed duplicates, and invalid options. Arch's own input box keeps a line it cannot read as a `//` text note without any message; the tool reports that line as an error instead, with Arch's reason. Warnings mean the file is valid but something may be unintended. Take them seriously, especially "no valid position" and "auto-created variable".
 
@@ -49,6 +50,8 @@ intersect(I,parab,c,1,1)
 | `dash=solid\|long\|short\|dotted` | Geometry objects only. |
 | `label=none\|name\|"Custom text"` | Geometry objects only: hide the label, show the name, or show custom text. |
 | `fixed` | Points only: user cannot drag it. |
+| `fill=` | `polygon` and `polyeq` only (Arch 2.0.09+): fill colour, as for `color=` but numbers only (a fill cannot be animated), or `fill=none`. Without it Arch fills a polygon with its line colour at half its opacity (none when the line is fully transparent). |
+| `fillOpacity=` | `polygon` and `polyeq` only: fill opacity 0..1 (1 = opaque). Alone it fills with the line colour at that opacity. `color=... opacity=0 fill=...` gives a filled polygon without an outline. |
 | `min= max= step=` | Slider range for an **independent variable** (`a=1`) or a **point on an object** (`point(P,c,0)`). Accepts constants like `2*pi`. |
 | `mode=` | Slider animation: `pingpong` (default), `forward`, `reverse`, `once`, `once-reverse`. |
 | `play` | Start animating when the file is opened. |
@@ -71,10 +74,11 @@ Animation speed: Arch advances about `100*step` per second. For a span L in T se
 
 - `@title Name`: file name shown in Arch.
 - `@view x=a..b y=c..d`: fit this region (2D). Or `@view center=x,y unit=N` (N = pixels per unit). For 3D: `@view 3d azimuth=35 elevation=25` (degrees), plus `unit=N` to zoom and `center=x,y,z` to move the 3D box so it is centred on that point (z is Arch's z shift; use it instead of moving every object). `@view 2d` switches back.
-- `@set name=value ...`: saved document settings only: `showAxes`, `showAxisNumbers`, `showPointLabels` (true/false), `smartColorInversion` (true/false, 2D only; default true, adapts colors for theme contrast), `gridStyle` (`grid|dots|polar|hidden`), `tmin`, `tmax` (parametric t range, default -2*pi..2*pi), `geometryMeasurementDisplay`, `showHiddenMath`, `showHiddenGeo`, `implicitPrecision` (0.5..20, default 4: how finely implicit 3D and parametric surfaces are meshed; a parametric surface gets floor(3.125×value) grid steps per side, at least 4 and at most 60, so 12 gives 37 instead of the default 12; higher values look smoother but take longer to draw. In 2D it sets the sampling grid for equations and inequalities: 20/value pixels), `autoBreakpointDetection` (true/false: Arch drops sign changes that are jumps rather than zeros when drawing equations; svg2arch line drawings rely on it), `orderedDrawing` (true/false, Arch 12202+: draw every object in the order of the script, later lines on top, inequality fills included; without it Arch fills overlapping inequalities in grid-scan order and draws equation lines above all fills).
+- `@set name=value ...`: saved document settings only: `showAxes`, `showAxisNumbers`, `showPointLabels` (true/false), `smartColorInversion` (true/false, 2D only; default true, adapts colors for theme contrast), `gridStyle` (`grid|dots|polar|hidden`), `tmin`, `tmax` (parametric t range, default -2*pi..2*pi), `geometryMeasurementDisplay`, `showHiddenMath`, `showHiddenGeo`, `implicitPrecision` (0.5..20, default 4: how finely implicit 3D and parametric surfaces are meshed; a parametric surface gets floor(3.125×value) grid steps per side, at least 4 and at most 60, so 12 gives 37 instead of the default 12; higher values look smoother but take longer to draw. In 2D it sets the sampling grid for equations and inequalities: 20/value pixels), `autoBreakpointDetection` (true/false, default true since Arch 2.0.09, false before: Arch drops sign changes that are jumps rather than zeros when drawing equations; svg2arch line drawings rely on it), `orderedDrawing` (true/false, Arch 12202+, default true since 2.0.09, false before: draw every object in the order of the script, later lines on top, inequality fills included; with `orderedDrawing=false` Arch fills overlapping inequalities in grid-scan order and draws equation lines above all fills), `coordinateLocked` (true/false, default false: locks the view against panning and zooming; saved since Arch 2.0.09). Decompiled files always state `autoBreakpointDetection` and `orderedDrawing`, so they rebuild the same on any Arch version.
 - `@style target | options`: restyle an existing object by name, ref, auto-number, or `last`.
 - `@text x=.. y=.. [size=] [color=] [width=] [height=] [smart|plain] | content`: canvas text box (see below).
 - `@frames total=N fps=F [current=K] [bind=expr]`: turn on frame-by-frame playback (see below).
+- `@mesh model.glb [fit=] [scale=] [move=] [up=] [color=] [shade=] [opacity=] [hidden]`: import a 3D model as a WebGL mesh (see below).
 - `@operator name(params)` … `@end`: JavaScript operator (see below).
 - `@script` … `@end`: the global ArchScript program (see below). Only one per file.
 
@@ -93,7 +97,7 @@ Always add an `@view` that frames the interesting part; Arch's default is center
 - `[A,x]` and `[A,y]` read the coordinates of an existing point A. Lowercase x/y, square brackets.
 
 ### Functions
-- `ln exp sqrt cbrt abs floor ceil round min(a,b) max(a,b)`. `min`/`max` take two arguments. `log`/`lg` are registered as base 10, but they and `logbase(b,x)`/`logb(b,x)` currently have a call-validation compatibility issue: use `ln(x)/ln(10)` or `ln(x)/ln(b)`.
+- `ln exp sqrt cbrt abs floor ceil round min(a,b) max(a,b)`. `min`/`max` take two arguments. `logbase(b,x)` and `logb(b,x)` take the base first (`logbase(2,8)` is 3; they work since Arch 2.1). `log`/`lg` (base 10) are still refused by Arch's sandbox: use `logbase(10,x)` or `ln(x)/ln(10)`.
 - `sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (radians only; sin of 30° is `sin(30*pi/180)`).
 - `sum(expr,k,1,5)`, `prod(expr,k,1,5)`, `int(expr,u,a,b)` (numeric), `diff(expr,x)`, `diffat(expr,x,value)` (numeric, central difference).
 - `pow gamma erf erfc elliptice elliptick sign sgn heaviside fresnels fresnelc psi lambertw li zeta sinintegral cosintegral expintegral`.
@@ -164,6 +168,45 @@ A parametric object can declare its own parameters, each with a range. Three spe
 
 Built-ins: `O` (origin, unless you create your own O), `Xaxis`, `Yaxis`. Example: `point(A,Xaxis,2)` is (2,0).
 
+### 3D geometry commands (Arch 2.1+). The new object's name is always the first argument.
+
+Every command ends in `3D` (`3Dpoint(...)` is the same as `point3D(...)`). Creating any 3D geometry object switches Arch to 3D view, so start the script with `@view 3d`; a 2D `@view x=.. y=..` after one fails. A point may be given as a literal `(x,y,z)` wherever a point is expected; numbers may be expressions of variables (`point3D(P,cos(a),sin(a),1)`) and of `[A,x]`, `[A,y]`, `[A,z]`. Angles are in degrees. Built-ins: `O3D`, `Xaxis3D`, `Yaxis3D`, `Zaxis3D`, `XYplane3D`, `YZplane3D`, `XZplane3D`. As in 2D, names are case-insensitive and `X`, `Y`, `Z` are the coordinates, so a point cannot be called `X`.
+
+| Command | Notes |
+|---|---|
+| `point3D(P,x,y,z)` | Free point. `point3D(P,poly,i)`: vertex i of a polygon, solid or point list; `point3D(P,solid,face,k)`: vertex k of a face. |
+| `objpoint3D(P,host,...)` | Point on an object: line/segment/curve `u`; sphere or ellipsoid `lon,lat` (degrees; a 3rd number, the radial fraction, puts it inside a solid ball); cylinder or cone `angle,heightFraction[,radialFraction]` (height 0..1); plane `u,v` (local coordinates); surface `u,v` (its parameters); implicit curve or surface `x0,y0[,z0]` (a starting guess). |
+| `midpoint3D(M,A,B)` | |
+| `intersect3D(P,o1,o2)` (+ `,branch` or `,x0,y0,z0`) | Lines, planes, conics, polygons, solids, curves and surfaces. Give curves and surfaces a starting guess. |
+| `segment3D(s,A,B)` `ray3D(r,A,B)` `line3D(l,A,B)` `vector3D(v,A,B)` | |
+| `perpendicularline3D(l,lineOrPlane,P)` / `perpendicularline3D(l,line,P,plane)` | Perpendicular to a line or plane through P; the second form stays in the plane. |
+| `parallelline3D(l,line,P)` / `parallelline3D(l,plane,P,Q)` | Parallel to a line through P, or in a direction within the plane, towards Q. |
+| `anglebisector3D(b,A,V,C)` | V is the vertex. |
+| `tangent3D(l,conic,P[,branch])` / `tangent3D(l,curve,P[,x0,y0,z0])` | |
+| `plane3D(F,A,B,C)` | Also `plane3D(F,P,v)` (point + normal vector), `plane3D(F,P,l)` (point + line), `plane3D(F,l1,l2)`, `plane3D(F,polygonOrCircle)`, `plane3D(F,a,b,c,d)` (**ax+by+cz+d=0**), `plane3D(F,solid,face)`. |
+| `parallelplane3D(F,planeOrPolygon,P)` / `parallelplane3D(F,solid,face,P)` | Through a polygon or a solid's face, Arch adds a hidden helper plane (next free name such as `p1`, reported as a warning) and refers to it. |
+| `perpendicularplane3D(F,line,P)` / `perpendicularplane3D(F,plane,A,B)` | Normal to a line through P, or perpendicular to a plane through A and B. |
+| `tangentplane3D(F,surface,P[,x0,y0,z0])` | Sphere, ellipsoid, or a math surface. |
+| `circle3D(c,C,nx,ny,nz,r)` | Centre, normal, radius. Also `circle3D(c,axis,P)` (around a line, through P), `circle3D(c,C,lineOrPlane,r)` (normal along a line or a plane's normal), `circle3D(c,A,B,C)` (through three points). |
+| `circulararc3D(a,C,A,B[,normal])` `circularsector3D(...)` | Centre C, from A towards direction CB; the optional line or plane sets which side is positive. |
+| `circumcirculararc3D(a,A,B,C)` `circumcircularsector3D(...)` | From A through B to C. |
+| `ellipse3D(e,F1,F2,P)` `hyperbola3D(h,F1,F2,P)` `parabola3D(p,F,l)` | |
+| `intersectcurve3D(c,s1,s2[,x0,y0,z0])` | Where two planes, polygons, solids or surfaces meet. |
+| `polygon3D(g,n,P1,...,Pn)` | n literal, then exactly n points. |
+| `pyramid3D(s,base,apex)` / `pyramid3D(s,base,h)` `prism3D(s,base,P)` / `prism3D(s,base,h)` | base is a `polygon3D`; P is where the first base vertex goes; h is a **directed** height along the base's normal (its sign follows the vertex order). |
+| `tetrahedron3D(s,A,B[,C])` `cube3D(s,A,B[,C])` | Regular, on edge AB; C picks the side the base lies on. |
+| `sphere3D(s,C,r)` / `sphere3D(s,C,P)` / `sphere3D(s,circle)` | |
+| `ellipsoid3D(s,C,a,b,c)` / `ellipsoid3D(s,ellipse[,c])` | Semi-axes along x, y, z. |
+| `cylinder3D(s,C1,C2,r)` `cone3D(s,C,apex,r)` | Also `(s,circle,h)` and `(s,circle,P)`. |
+| `extrudeprism3D(s,polygonOrCircle,h)` `extrudepyramid3D(s,polygonOrCircle,h)` | |
+| `reflect3D(Q,mirror,P)` | Mirror: plane, line or point. |
+| `rotate3D(Q,axis,P,deg)` | About a line. |
+| `translate3D(Q,v,P)` / `translate3D(Q,P,dx,dy,dz)` | |
+| `dilate3D(Q,C,P,k)` | Scale P from C by k. |
+| `length3D(d,A,B)` / `length3D(d,obj)` `angle3D(a,A,V,C)` / `angle3D(a,o1,o2)` `area3D(s,obj)` / `area3D(s,n,P1,...,Pn)` `volume3D(v,solid)` | Measurements, shown in the object list; angles in degrees between lines or planes too. As in 2D, do not use their names in other expressions. |
+
+**Solids create their vertex points.** `tetrahedron3D`, `cube3D`, `prism3D` and `pyramid3D` add the vertices they make (`point3D(D,cube,1,3)`, ...) with the next free capital letters, as `polyeq` does; the report lists them as warnings. Check it and avoid those names, or style them with `@style D | ...`. Decompiled scripts restyle them the same way rather than creating them twice.
+
 ### What u means in `point(P,host,u)`
 
 | Host | u |
@@ -220,6 +263,25 @@ circle(c,L,R)    | frame=3
 - To show cumulative steps (step 2 keeps step 1), give later frames their own copies or use a slider instead; Arch shows exactly one frame number at a time.
 - `bind=expr` ties the current frame to an expression, e.g. `a=0 | min=0 max=3 step=0.01` then `@frames total=3 bind=floor(a)`. Define the variables first.
 - `//` text lines and `@text` boxes are shown on every frame.
+
+## WebGL meshes: `@mesh`
+
+Arch 2.0.09 can draw a triangle mesh with its own colours, saved inside the file (a WebGL mesh). `@mesh` imports a 3D model into it; Arch shows it in **3D view only** (add `@view 3d`), together with the script's other objects. It is a picture, not math: it has no name, no value, cannot be referenced by other lines, and is not in Arch's object list.
+
+```
+@view 3d azimuth=35 elevation=25
+@mesh models/teapot.glb fit=8 move=0,0,2
+@mesh "parts/base plate.stl" color=gray opacity=0.6
+z=0 | opacity=0.3
+```
+
+- Files: glTF 2.0 (`.gltf` with its buffers, `.glb`), OBJ (with its `.mtl` colours and `map_Kd` textures), STL (ASCII or binary), PLY (ASCII or binary, with vertex colours), JSON (`{"positions": [...], "indices": [...], "colors": [...]}`: x,y,z per vertex, 3 indices per triangle, RGB 0..1 or 0..255 per vertex), and an Arch save file or mesh JSON (its mesh is kept exactly). Paths are relative to the script; quote paths with spaces. Colour textures (PNG, JPEG, WebP) are sampled at each vertex, so detail finer than the mesh is lost. Not supported: Draco/meshopt-compressed glTF, other texture maps, points and lines.
+- `fit=s` centres the model at the origin and scales its largest side to `s` (Arch's default 3D box spans -8..8, so 8 to 12 fills it nicely); `scale=k` scales the file's coordinates instead (no centring); `move=x,y,z` then moves it.
+- `up=y|z`: the axis that points up in the file. Default `y` for glTF and OBJ, `z` for STL, PLY and JSON; Arch's z points up.
+- Colours: its texture, else the model's vertex colours, else its material colours, else light gray; `color=` paints it all one colour (name, `#rrggbb`, or `hsb()` with numbers). Arch's mesh shader has no lighting, so lighting is baked into the colours (`shade=on`, the default except for the model's own vertex colours, which usually have it already); `shade=off` keeps flat colours.
+- `opacity=` (0..1) and `hidden` apply to the whole model. Each `@mesh` line is one layer; all layers go into the file's one mesh.
+- The report lists each mesh's vertices and triangles. A mesh with hundreds of thousands of triangles makes the file several MB.
+- Decompiling a file with a mesh gives `@mesh <the original save file>`, which imports its mesh unchanged.
 
 ## JavaScript operators: `@operator`
 

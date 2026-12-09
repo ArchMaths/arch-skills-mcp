@@ -68,7 +68,7 @@ test('scripts, handlers and external resources cannot execute during sampling', 
 
 test('fixed view, frame tags and frame settings survive the real Arch exporter and reload', async () => {
     const conversion = await convertSvgAnimation(wrap('<rect width="10" height="10" fill="red"><animate attributeName="x" to="80" dur="1s"/></rect>'),
-        {duration: 1, fps: 2, outlines: false, browser: await engine.browser()});
+        {duration: 1, fps: 2, polygons: false, outlines: false, browser: await engine.browser()});
     assert.equal(conversion.stats.frames, 2);
     const steps = parseScript(conversion.script).steps;
     assert.equal(steps.filter(s => s.kind === 'view').length, 1);
@@ -79,6 +79,17 @@ test('fixed view, frame tags and frame settings survive the real Arch exporter a
     assert.equal(result.frames.total, 2);
     assert.equal(result.frames.current, 1);
     assert.equal(result.frames.fps, 2);
+});
+
+test('polygon fills (the default): every frame names its own vertices and polygons', async () => {
+    const conversion = await convertSvgAnimation(wrap('<rect width="10" height="10" fill="red"><animate attributeName="x" to="80" dur="1s"/></rect>'),
+        {duration: 1, fps: 2, browser: await engine.browser()});
+    assert.match(conversion.script, /^polygon\(F1S1,4,F1V1,F1V2,F1V3,F1V4\) .* frame=1$/m);
+    assert.match(conversion.script, /^polygon\(F2S1,4,F2V1,F2V2,F2V3,F2V4\) .* frame=2$/m);
+    const result = await engine.run(conversion.script, {screenshot: false});
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    const save = JSON.parse(result.json);
+    assert.deepEqual(save.entries.filter(e => e.geometryType === 'polygon').map(e => [e.name, e.displayFrame]), [['F1S1', 1], ['F2S1', 2]]);
 });
 
 test('unchanged text is shared, animated text fails clearly rather than appearing on every frame', async () => {

@@ -57,6 +57,11 @@ export function formatReport(result, {written, screenshot, scriptScreenshot, bri
         for (const t of result.texts)
             out.push(`  ${(t.line ? `L${t.line}` : '').padEnd(5)} (${fmt(t.x)}, ${fmt(t.y)}) ${fmt(t.width)}x${fmt(t.height)} size ${fmt(t.size)}${t.smart ? ' smart' : ''}: "${t.content}"${t.shown !== undefined ? `  =>  "${t.shown}"` : ''}`);
     }
+    if (result.meshes?.length) {
+        out.push('', 'WebGL mesh (Arch 2.0.09+, shown in 3D view):');
+        for (const m of result.meshes)
+            out.push(`  ${`L${m.line}`.padEnd(5)} ${m.path} (${m.format}): ${m.layers} layer(s), ${m.vertices} vertices, ${m.faces} triangles`);
+    }
     if (result.frames && !brief) {
         const f = result.frames;
         out.push('', `Frames: playback controls on, ${f.total} frames at ${fmt(f.fps)} fps, opens on frame ${f.current}${f.bind ? `, frame bound to ${f.bind}` : ''} (frame 0 shows every object)`);

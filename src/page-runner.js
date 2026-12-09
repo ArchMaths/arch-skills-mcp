@@ -52,7 +52,16 @@ export async function runSteps({steps, title, script, messages = []}) {
         out.push(cur.trim());
         return out;
     };
+    // Arch 2.1's 3D geometry commands (point3D(A,1,2,3), also written 3Dpoint(...)) name their object first,
+    // like the 2D ones, but are not among e.geometryKeywords. ArchSpatial is a global of the page.
+    const spatial = typeof ArchSpatial !== 'undefined' ? ArchSpatial.cmd : null;
+    const isSpatial = expr => !!spatial?.identify(expr);
     const declaredName = expr => {
+        if (isSpatial(expr)) {
+            const g = /^\s*[A-Za-z0-9]+\s*\((.*)\)\s*$/s.exec(expr);
+            const first = g && topLevelArgs(g[1])[0];
+            return first && /^[A-Za-z_]\w*$/.test(first) ? first : null;
+        }
         const g = /^([A-Za-z]+)\s*\((.*)\)\s*$/s.exec(expr);
         if (g && e.geometryKeywords.has(lower(g[1]))) {
             const kw = lower(g[1]), args = topLevelArgs(g[2]);
@@ -119,12 +128,30 @@ export async function runSteps({steps, title, script, messages = []}) {
     };
     // Names in an expression that match nothing Arch knows; used to explain invalid geometry.
     const unknownIdentifiers = expr => {
-        const body = expr.replace(/^[A-Za-z]+\s*\(\s*[A-Za-z_]\w*\s*,?/, '');
-        const known = n => ['x', 'y', 'z', 't', 'o', 'xaxis', 'yaxis'].includes(n) || builtinNames.has(n) ||
+        const body = expr.replace(isSpatial(expr) ? /^\s*[A-Za-z0-9]+\s*\(\s*[A-Za-z_]\w*\s*,?/ : /^[A-Za-z]+\s*\(\s*[A-Za-z_]\w*\s*,?/, '');
+        const known = n => ['x', 'y', 'z', 't', 'o', 'xaxis', 'yaxis'].includes(n) || builtinNames.has(n) || !!spatial?.builtins.has(n) ||
             Object.prototype.hasOwnProperty.call(e.calcJSUtils.customFunctions || {}, n) ||
             e.entries.some(en => [en.name, en.key, en.autoNumber].some(k => k && lower(k) === n));
         const ids = (body.match(/(?<![\w.])[A-Za-z_][A-Za-z0-9_]*/g) || []).map(lower);
         return [...new Set(ids.filter(n => !known(n)))];
+    };
+
+    // Polygon fill (Arch 2.0.09+, "gammaPolygonFill"): a fixed colour, or null for none. Without one Arch fills a
+    // polygon with its line colour, half as opaque. Set after the line colour, which fillOpacity alone builds on.
+    const applyFill = (entry, {fill, fillOpacity}) => {
+        if (entry.type !== 'geometry' || !['polygon', 'polyeq'].includes(entry.geometryType))
+            throw new Error('fill= and fillOpacity= only apply to polygon(...) and polyeq(...)');
+        if (!window.ArchGammaVectors) throw new Error('polygon fill needs Arch 2.0.09 or later');
+        const args = {target: api.id(entry)};
+        if (fill === null) args.fill = false;
+        else {
+            if (fill) args.fillColor = {...fill, a: 0};
+            if (fillOpacity !== undefined) args.fillOpacity = fillOpacity;
+        }
+        api.style(entry, args);
+        // 100*(1-opacity) in floating point: keep what a decompiled fillOpacity=... rebuilds exactly.
+        const f = entry.gammaPolygonFill;
+        if (f) for (const k of ['h', 's', 'b', 'a']) f[k] = Math.round(f[k] * 1e6) / 1e6;
     };
 
     const applyOptions = async (entry, line, {style = {}, slider = {}, fixed = false, frame}) => {
@@ -137,6 +164,7 @@ export async function runSteps({steps, title, script, messages = []}) {
             if (thickness !== undefined) args.thickness = typeof thickness === 'string' ? substituteRefs(thickness) : thickness;
             api.style(entry, args);
         }
+        if (style.fill !== undefined || style.fillOpacity !== undefined) applyFill(entry, style);
         if (dash || label) {
             if (entry.type !== 'geometry') throw new Error('dash= and label= only apply to geometry objects (point, segment, circle, ...)');
             if (dash) entry.lineDash = dash;
@@ -298,7 +326,11 @@ export async function runSteps({steps, title, script, messages = []}) {
                 // Arch's "顺序绘图" (ordered drawing, Arch 12202+): every object is drawn in creation
                 // order, inequality fills included. Saved in the file; the Agent API has no setting for it.
                 if (typeof s.value !== 'boolean') throw new Error('orderedDrawing must be true or false');
-                if (typeof e.setOrderedDrawingEnabled !== 'function') throw new Error('this Arch version has no ordered drawing (needs Arch 12202 or later)');
+                if (typeof e.setOrderedDrawingEnabled !== 'function') {
+                    // Older builds always draw unordered, so "false" (which decompiled files carry) already holds.
+                    if (!s.value) continue;
+                    throw new Error('this Arch version has no ordered drawing (needs Arch 12202 or later)');
+                }
                 e.setOrderedDrawingEnabled(s.value);
                 continue;
             }
@@ -457,13 +489,117 @@ export async function runSteps({steps, title, script, messages = []}) {
         if (e.currentFrame > e.totalFrames) throw new Error(`current frame ${e.currentFrame} exceeds total ${e.totalFrames}`);
     };
 
+    // Points at literal coordinates, styled at most with hidden / visible / label= / frame=: svg2arch's polygon
+    // vertices, thousands of them. Arch's Agent snapshots the whole scene and rebuilds its dependency index
+    // for every object it creates, so a run of such lines costs the square of its length. Like Arch's own
+    // vector.draw, a run is parsed and added in one go and refreshed once; anything unusual (a taken name,
+    // a ref= label, a point Arch reads differently) goes through createStep one line at a time instead.
+    const NUMBER = '[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?';
+    const LITERAL_POINT = new RegExp(`^point\\(\\s*([A-Za-z][A-Za-z0-9]*)\\s*,\\s*${NUMBER}\\s*,\\s*${NUMBER}\\s*\\)$`, 'i');
+    const literalPoint = step => {
+        if (step.kind !== 'create' || step.text || step.ref || step.fixed || Object.keys(step.slider || {}).length) return null;
+        const style = step.style || {};
+        if (Object.keys(style).some(k => k !== 'visible' && k !== 'label') || style.label?.mode === 'label') return null;
+        return LITERAL_POINT.exec(step.expr.trim())?.[1].toLowerCase() || null;
+    };
+    const bulkPoints = async run => {
+        const taken = new Set(e.entries.flatMap(en => [en.name, en.key, en.autoNumber]).filter(Boolean).map(lower));
+        const batch = [];
+        for (const step of run) {
+            const name = literalPoint(step);
+            if (taken.has(name) || refs.has(name) || builtinNames.has(name) || ['x', 'y', 'z', 't', 'o'].includes(name)) break;
+            taken.add(name);
+            batch.push({step, name});
+        }
+        const source = e.entries.slice();
+        const made = [];
+        for (const {step, name} of batch) {
+            let entry = null;
+            try {
+                const normalized = e.normalizeMathInput(step.expr.trim());
+                entry = e.parseInputInternal(normalized.toLowerCase(), normalized);
+            } catch { entry = null; }
+            if (!entry || entry.type !== 'geometry' || entry.geometryType !== 'point' || entry.compilationError || lower(entry.name || '') !== name) break;
+            made.push(entry);
+        }
+        if (made.length) {
+            e.entries.push(...made);
+            e.syncEntryAutoNumbers(source);
+            made.forEach((entry, i) => {
+                const {step} = batch[i];
+                if (step.style?.visible !== undefined) entry.visible = step.style.visible;
+                if (step.style?.label) { entry.labelMode = step.style.label.mode; entry.labelText = ''; }
+                if (step.frame !== undefined) entry.displayFrame = step.frame;
+                entry.webglVertices = entry.webglFillVertices = null;
+                lineOf.set(entry, step.line);
+                last = entry;
+            });
+            api.refresh();
+            for (const [i, entry] of made.entries())
+                if (entry.isMeaningful === false) err(batch[i].step.line, 'Arch could not place this point');
+        }
+        // What the batch could not take (the first unusual line onwards) runs line by line.
+        for (const step of run.slice(made.length)) {
+            try { await createStep(step); } catch (error) { err(step.line, translate(error.message)); }
+        }
+    };
+
+    // @mesh: layers of Arch 2.0.09's WebGL mesh, encoded in Node (src/mesh). The mesh belongs to the whole
+    // file, so the layers of every @mesh line are installed together once the other steps have run.
+    const meshes = [];
+    let meshFov;
+    const meshStep = step => {
+        if (step.error) throw new Error(`cannot import ${step.path}: ${step.error}`);
+        for (const message of step.warnings || []) warn(step.line, message);
+        meshes.push({line: step.line, path: step.path, layers: step.layers, stats: step.stats});
+        if (step.cameraFovDegrees !== undefined) meshFov = step.cameraFovDegrees;
+    };
+    const installMesh = async () => {
+        const line = meshes[0].line;
+        if (!window.ArchWebGLMesh) return err(line, 'WebGL meshes need Arch 2.0.09 or later');
+        const layers = meshes.flatMap(m => m.layers);
+        const data = {format: 'arch-indexed-triangles-v1', faces: layers.reduce((n, l) => n + l.faces, 0), layers,
+            ...(meshFov !== undefined ? {cameraFovDegrees: meshFov} : {})};
+        const problems = [], original = e.showTopPrompt;
+        e.showTopPrompt = function (message, isError, ...rest) {
+            if (isError) problems.push(String(message));
+            return original.call(this, message, isError, ...rest);
+        };
+        try {
+            e.webglMeshArchive?.dispose();
+            e.webglMeshArchive = window.ArchWebGLMesh.fromArchive(e, {webglMesh: data});
+            if (e.webglMeshArchive) {
+                e.webglMeshArchive.load();
+                await e.webglMeshArchive.whenSettled();
+            }
+        } finally { e.showTopPrompt = original; }
+        if (!e.webglMeshArchive?.ready) {
+            e.webglMeshArchive?.dispose();
+            e.webglMeshArchive = null;
+            return err(line, `Arch could not load the mesh: ${problems.join('; ') || 'unknown reason'}`);
+        }
+        if (!e.is3DMode) warn(line, 'Arch draws WebGL meshes only in 3D view; add @view 3d');
+        e.requestDraw();
+    };
+
     const runAll = async () => {
-        for (const step of steps) {
+        for (let i = 0; i < steps.length; i++) {
+            const step = steps[i];
+            if (literalPoint(step)) {
+                let end = i + 1;
+                while (end < steps.length && literalPoint(steps[end])) end++;
+                if (end - i > 1) {
+                    await bulkPoints(steps.slice(i, end));
+                    i = end - 1;
+                    continue;
+                }
+            }
             try {
                 if (step.kind === 'create') await createStep(step);
                 else if (step.kind === 'operator') await operatorStep(step);
                 else if (step.kind === 'text') await textStep(step);
                 else if (step.kind === 'frames') await framesStep(step);
+                else if (step.kind === 'mesh') meshStep(step);
                 else if (step.kind === 'view') await viewStep(step);
                 else if (step.kind === 'set') await setStep(step);
                 else if (step.kind === 'style') {
@@ -484,6 +620,7 @@ export async function runSteps({steps, title, script, messages = []}) {
     e.updateEntryList = () => {};
     try {
         await runAll();
+        if (meshes.length) await installMesh();
     } finally {
         delete e.draw;
         delete e.updateEntryList;
@@ -562,6 +699,7 @@ export async function runSteps({steps, title, script, messages = []}) {
         ? {total: saved.totalFrames, fps: saved.playbackFPS, current: saved.currentFrame, ...(saved.frameExpr ? {bind: saved.frameExpr} : {})}
         : null;
     return {errors, warnings, objects, json, view: api.view(), refs: Object.fromEntries(refs), texts, frames,
+        meshes: meshes.map(({line, path, stats}) => ({line, path, ...stats})),
         script: script ? {line: script.line, lines: script.text.split('\n').length} : null};
 }
 
@@ -573,9 +711,17 @@ export async function loadAndDescribe(json) {
     json = JSON.stringify(state);
     const e = window.archInstance;
     const api = new window.ArchAgentProtocol.AgentAPI(e);
-    const original = e.showTopPrompt, prompts = [];
+    const original = e.showTopPrompt, prompts = [], warnings = [];
     e.showTopPrompt = function (message, isError, ...rest) {
-        if (isError) prompts.push(String(message));
+        if (isError) {
+            // The worker has its own watchdog and may fall back on large scenes.
+            // Synchronous drawing still loads the file; the caller separately checks
+            // every object and rebuilt formula. Keep this notice visible, not fatal.
+            const text = String(message);
+            if (text === '异步绘图暂不可用，已切回同步绘图' && e.asyncDrawingEnabled === false) {
+                warnings.push(text + (e._asyncDrawing?.error ? ` (${e._asyncDrawing.error})` : ''));
+            } else prompts.push(text);
+        }
         return original.call(this, message, isError, ...rest);
     };
     const alerts = [];
@@ -585,9 +731,12 @@ export async function loadAndDescribe(json) {
         e.loadState(json);
         // Arch 12202+ computes values in a worker after loading ("异步绘图"); wait until it is done.
         if (e._asyncDrawing?.waitForIdle) await e._asyncDrawing.waitForIdle();
+        // A WebGL mesh (Arch 2.0.09+) is decoded in a worker of its own.
+        if (e.webglMeshArchive) await e.webglMeshArchive.whenSettled();
     } finally { e.showTopPrompt = original; window.alert = originalAlert; }
+    if (state.webglMesh && !e.webglMeshArchive?.ready && !prompts.length) prompts.push('the WebGL mesh did not load');
     const again = JSON.stringify(e.exportStateObject(), (key, value) => key === 'compiledFunc' ? undefined : value);
-    return {errors: [...prompts, ...alerts], objects: e.entries.map(entry => api.describe(entry)), json: again};
+    return {errors: [...prompts, ...alerts], warnings, objects: e.entries.map(entry => api.describe(entry)), json: again};
 }
 
 // Runs the saved global program (as the Run button does) in the throwaway verification page.

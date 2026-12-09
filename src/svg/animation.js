@@ -155,7 +155,8 @@ export async function convertSvgAnimation(source, options = {}) {
     const body = [];
     let first, staticTexts, entries = 0, edges = 0, maxDrawMs = 0;
     for (const [index, svg] of sampled.snapshots.entries()) {
-        const converted = convertSvg(svg, options);
+        // Polygon vertices and polygons are named objects: each frame gets its own (F1V1, F2V1, ...).
+        const converted = convertSvg(svg, {...options, namePrefix: `F${index + 1}`});
         first ||= converted;
         for (const warning of converted.warnings) warnings.add(warning);
         for (const note of converted.info) info.add(note);

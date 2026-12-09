@@ -6,15 +6,23 @@ design sheet with nothing but parametric surfaces and a few curves.
 | File | |
 |---|---|
 | `claude-chan-3d.txt` | The Arch save file. Open it with Arch's *Open file*. |
-| `claude-chan-3d.arch` | The scene script (830 objects); the save file is built from it. |
+| `claude-chan-3d.arch` | The scene script (1942 objects); the save file is built from it. |
 | `generate.py` | Writes the scene script. `face.py`, `outfit.py`, `motifs.py`, `cape.py`, `arms.py`, `hair.py`, `boots.py` and `scene.py` are its parts. |
+| [haircontact.py](<haircontact.py>), [hairjoin.py](<hairjoin.py>) | Query the existing hair surfaces and fit tangent-continuous posterior roots while preserving the original curl entrances. |
+| `hairflow.py` | Builds a long-hair strand in the back view from its sweep, widths, wave and curl (the back hair's `BK_FLOW`), and draws it in 2D for comparing with a picture. |
+| `bface.py` | The face designed in Blender (`clients/claude_chan_face/face.py`) as pure numpy: the head's design curves and small features, and the drawn features as front-view shapes. `face.py` maps it onto the head. |
+| `halfup.py` | The half-up hairstyle's long hair (the current style, `HAIR_STYLE` in `hair.py`): the locks out of the tie, the loose layer from under the braid and behind the ears, and wisps, hung as taut sheets over the capelet and fitted as polynomial strands. Pure numpy, so it can be designed outside Arch. |
 | `sheetfit.py` | Measures the design sheet and checks the model against it. |
+| `ornament_drape.py` | Lays the hair ornament's ribbons, tails and tassel on the hair, keeping where the hi-res portrait's view sees them; rewrites their positions in `generate.py`. |
 | `expansion.py` | Estimates how large Arch's expanded formulas are (what it evaluates at every point); `generate.py` prints the total. |
+| `compact.py` | Rewrites the surfaces that cost most to open (the hair's ring highlights, the face's decals, the short locks on the head) as short polynomials in their own parameters, within a tolerance of how they are drawn; `generate.py` runs it last (`--no-compact` leaves them as written). |
+| `opentime.mjs` | Times opening a save file in the bundled Arch, and what each family of surfaces costs (`--drop`). |
 
-Opening the file takes a few minutes. It is about 1.6 MB: it is built with `--lean`, and Arch rebuilds the
+Opening the file takes a while: about 27 s in the bundled Arch on an Apple M4 (`opentime.mjs`), 40 s before
+`compact.py` rewrote its costliest surfaces. It is about 7.5 MB: it is built with `--lean`, and Arch rebuilds the
 expanded formulas left out of it as it opens it. It is saved with `implicitPrecision=10`, so
-each surface is meshed on a 125 x 125 grid instead of Arch's default 50 x 50, and the turned head's
-surfaces are about three times as long to evaluate. That computing is the wait: rotating and zooming reuse the
+each surface is meshed on a 32 x 32 grid instead of Arch's default 13 x 13 (and each point is evaluated five times,
+for the lighting), and the turned head's surfaces are about three times as long to evaluate. That computing is the wait: rotating and zooming reuse the
 meshes and redraw in about a second. The *low-precision buffer* (低精度缓冲) setting makes no difference in Arch
 2.0.0, whose background drawing (异步绘图) skips it (measured). Lowering the *equation, inequality and
 parametric surface precision* slider recomputes the scene faster and coarser.
@@ -27,55 +35,113 @@ parametric surface precision* slider recomputes the scene faster and coarser.
   wide as the sheet's at every height, and ends high enough to show the lace-up boots.
 - **Head**: sculpted from parts, tilted toward her right shoulder and turned a little to her right, which
   gives her a lively pose. The tilt is 7 degrees at the eyes, between the sheet's calm portraits (7 to 9
-  degrees) and its full-body front view (about 3). The face is a
-  stack of horizontal arcs whose width, depth and roundness change with height, so it has a real profile:
-  forehead, the dip between the eyes, a small pointed nose, lips, a receding chin, and a jawline that
-  runs up to the ear. Seen from the front the jaw runs nearly straight from the cheekbones to a blunt,
-  rounded chin: the portrait's V-shaped jaw, a little softer so it reads well in 3D. The round of each
-  cheek, the brow and the eye sockets are shallow bumps and hollows on top. Under the jaw, the neck,
-  and ears with helix, fold, concha, tragus and lobe.
+  degrees) and its full-body front view (about 3). The face's shape is the one the user approved in Blender
+  (`bface.py`, from `clients/claude_chan_face/face.py`), scaled by 8.53 units a metre so that it is as wide
+  across the eyes as the head the hair was laid round, with its irises at the eyes' height. It is a stack of
+  horizontal arcs whose width, depth and roundness change with height, so it has a real profile: forehead,
+  the dip between the eyes, a small nose, lips, a small chin. Seen from the front it is level across the eyes
+  and cheekbones and comes down in a short, soft V to a small rounded chin, with full cheeks; across them it is
+  flat and turns quickly at the outline, as anime faces are drawn. The nose, the hollows under the brows, the
+  cheeks, the lips, the line of the mouth and the chin are Gaussian bumps on top. The design curves are
+  splines within 0.003 of the design. Under the jaw, the neck, and ears with helix, fold, concha, tragus and lobe.
 - **Face**: the expression of the natural-smile portrait. Long, heavy-lidded almond eyes, each with its own
-  shape as in the drawing: a bold lash line that starts thin at the inner corner, covers the top quarter of
-  the iris and runs on past the outer corner into a long flat wing; a shallow lower lid drawn as one thin
-  line from a small hook at the inner corner; both corners left open, with white showing between the lash
-  line and the lower lid. A round iris resting on the lower lid, dark mauve-brown under the lid, warm
-  brown in the middle and a peach-gold crescent below, a pupil tucked under the lash line and one small
-  highlight on the viewer's right. Above each eye a pink-brown tint and the fold of the lid. Thin, long,
-  nearly straight brows high above the eyes, carried over the bangs where a lock crosses them, as the
-  sheet draws them. A thin L-shaped line down the side of the nose and under its tip, a highlight above
-  the tip, a calm closed smile and a faint blush. Skin, iris and hair colours are sampled from the sheet.
-- **Hair**: every lock starts at the crown, lies on the head, and falls from there, so the top of the
-  hair and the long hair are the same surfaces. Down the back the locks fall straight in three layers;
-  at the sides they fan out over the shoulders and arms; in front of the ears thinner locks fall over
-  the chest. Locks wave more toward their ends and finish in a curled tip. The bangs follow the
+  shape as in the drawing, re-traced on the hi-res portrait as she is seen from its viewpoint: the upper lid
+  covers the top third of the iris and sweeps down at both ends to meet the lower lid in a point, so both
+  corners are closed; the lower lid stays low and flat under the iris and rises steeply into the corners. A
+  heavy lash line from corner to corner with a feathered top edge, two thin strokes running on past the inner
+  corner of her left eye, and a wing of two strokes past each outer corner (level on her left, sloping down on
+  her right; shorter than drawn, where the face turns away). The iris in the portrait's colours, stepping
+  from dark mauve-brown at the top through red-brown to amber in the lower third, with a thin dark shade under
+  the lash line, lavender-grey sheen streaks above and fine gold streaks below; as the anime eye guides paint
+  it, warm amber-orange light gathers in its bottom and a faint ring of light circles the pupil part way out.
+  A soft upright pupil with a lighter ring. The highlights are composed as the guides compose them: a crisp
+  rounded catch-light at the top of the pupil, a small one opposite, a soft one low in the iris, a few
+  sparkles in the light there, and two short white glints low on the rim. A light grey-mauve shade from the
+  lid on the white. Lashes curve up and out of the lash line, gathered toward the outer corner and longest
+  there; the thin reddish lower lid runs along the outer two-thirds only, with three faint lashes. Above each
+  eye a pink-brown tint and the fold of the lid. Long, nearly straight brows in a soft orange-brown, sloping
+  gently down toward the outside and fuller at the inner end, carried over the bangs where a lock crosses
+  them, as the sheet draws them. A thin L-shaped line down the side
+  of the nose and under its tip, a highlight above the tip, a calm closed smile in warm red-brown over a
+  soft pink lower lip with a gloss highlight, and a wide blush under each eye that fades out toward the
+  nose. These follow the sheet's high-resolution natural-smile portrait: its pupils, irises, lash line and
+  brows were measured by unwarping it onto this face in its own pose (fitted to the pupils, nose, mouth and
+  chin), and its skin, blush, lips and shades were sampled from it. The skin renders as the portrait's
+  (#f5e3dd on average), with its shade on the neck; the face's colours are written as the colours to be
+  seen through Arch's lighting (`unlit()` in
+  `generate.py`), so the skin keeps its shading instead of turning white where it faces the camera.
+  Arch casts no shadows, so the portrait's are painted on: each lock of the bangs lying on the forehead
+  has a soft darker strip under it (its outline seen from the front, widened and moved down a little, in
+  two steps), which shows as a rim along its edges and a point under its tip; and a band on the neck,
+  whose lower edge follows the turned jaw, shades it under the chin in four steps.
+- **Hairstyle: half-up** (`HAIR_STYLE = 'halfup'` in `hair.py`, after the user's back-view reference). The bangs,
+  the locks framing the face, the two locks over the chest and the braid crown are as described below. The locks
+  from the crown pass under the braid and close in to a small gold tie at the nape (z 11.45), so that below the
+  braid they form a gathered V; the hair over her right temple is swept back as on her left. Out of the tie, eleven
+  long wavy locks fan out over the capelet to about her hips, each ending in a point that flicks outward, with a
+  zigzag band of shine across them just below the tie. Under them a looser, darker layer falls from under the braid
+  and from behind both ears (three rounder locks a side, facing out to her side, that the ornament's ribbons lie
+  on), and six thin wisps peel off the top locks. All of it hangs as a taut sheet over the capelet and then
+  straight down, wrapping round her a little, and is painted as the bangs are (strand lines, and the shade under
+  the tie). The shoulder locks, the long side locks and the curtain down her back described below belong to the
+  earlier style, `HAIR_STYLE = 'curtain'`, which the generator still draws when it is selected.
+- **Hair**: matched to the hi-res portrait from its viewpoint: the crown as low and the dome as wide as drawn;
+  thin dark strand lines and light streaks on the strands around the
+  face; the dark sheet under the hair turned so that it is lit where it shows between the locks; her left
+  ear shows, with locks falling behind it. Every lock starts at the crown, lies on the head, and falls from
+  there, so the top of the hair and the long hair are the same surfaces. The hair down the middle of her back
+  is laid out as the user's back-view picture of her draws it, each strand made as the locks over the chest are
+  (a sweep, a width, a wave and a flat curl): below the braid it falls straight and narrows down her back, parts
+  above the corset into two groups beside the sash that wave and end in C-curls about the knees, and the rest
+  runs down her sides: from the braid's ends over the sides of the head, the shoulders and the puffed sleeves, then
+  down beside the arms into masses that fan out beyond the forearms, waving and curling at different heights. Short strands from under the braid
+  cover the back of the head beside them; a few broad locks at her sides come over the shoulders and end over the
+  upper arms, under the side hair. All the long hair is made as the bangs are: each clump hangs in one smooth curve,
+  tapers to a sharp point or curls, and has the bangs' ridged section. The hair down the middle of her back hangs
+  as a smooth sheet, straight out from under the braid over the shoulder blades and down, not tracing the body; the
+  side hair lies on the sides of the head, shoulders and sleeves and hangs along the back edge of the arms. In
+  depth the long hair down her back wraps round her, coming forward as it fans out, so that from above it curves round her instead of hanging in one flat
+  plane; each strand waves gently in depth as well as across, and each curl turns back out of the sheet, so that
+  from the side the hair has volume and its curls show as loops.
+  It is painted as the bangs are, without outlines: thin dark strand lines down the lower part of each clump,
+  closing to its centre at both ends, a light peach sheen in its middle, and a soft shade under the braid. Two locks fall from under the jaw over the capelet and the bust to curled tips at the top of
+  the corset, beside the jabot, as traced on the sheet's portrait: on her right
+  a band that fans into four strands, the inner one hooking in toward the jabot; on her left a narrower
+  band that fans into three that curl inward. Outside them, as the hi-res portrait draws her, three more locks a side
+  come from behind the jaw, fall forward over the collarbone and the shoulder and down the capelet, framing the neck. The hair is built as anime 3D figures build it, from round clumps about three times as wide as they are thick, with painted shading as anime hair is drawn: rings of zigzag-edged highlights across the hair, one on the crown and one where the long hair curves over the shoulders, and a deeper orange where the bangs pass under the crown. The bangs follow the
   portrait: one wide lock sweeps down to the bridge of the nose, the forehead shows in a tall triangle
   above her left eye, a lock sweeps over her left temple, and a smaller gap above her right eye is
   framed by the locks at the side. The wide lock and the temple lock are made of narrow, rounded strands
   laid along the strand lines drawn on the sheet, stacked on each other, with staggered pointed tips and
   a lighter streak down the main ones. Locks fall from the temples to below the jaw: beside the face on
   her right, so the whole jaw line shows, and over the outer cheek on her left, where thin strands
-  flick inward.
+  flick inward; a wide lock from her right temple outside them, and on her left the hair over the temple swept
+  back above the ear under the ornament.
   A three-strand braid crown around the back of the head.
-- **Accessories**: a chrysanthemum on a black bow with cream ribbons and a gold tassel above her left
-  ear; gold tassel earrings.
-- **Outfit**: a blouse shaped over the bust with fine tucks, high ruffled collar, a jabot of three ruffled tiers,
+- **Accessories**: as the hi-res portrait draws them from its viewpoint, a copper chrysanthemum at the side of her
+  head level with her left temple, turned toward the viewer (two staggered rings of broad, round-tipped petals
+  outlined in dark copper, a small inner ring and a domed button), with a black satin bow under it (two ribbon loops
+  pinched at the knot, with a fold down each), two wide black tails edged in gold hanging to her jaw, two wide cream
+  ribbons lying on the hair behind them and a tassel, all lying on the hair; the tassel and the earrings are strings
+  of gold beads ending in a gold cap and cream silk threads. Her left ear shows, turned forward as drawn: the hair on
+  that side falls behind it.
+- **Outfit**: a blouse shaped over the bust with fine tucks, high collar with two gathered tiers of soft lace standing up to just under her chin, a jabot of four ruffled tiers showing beside the ascot,
   a black ascot of two fan-pleated tails with gold lines under a large chrysanthemum brooch (rebuilt from a
-  close-up of the chest), a frill along the capelet's turned-back facing, drawn pleat lines down the blouse
+  close-up of the chest), drawn pleat lines down the blouse
   front and fold lines on the sleeves' puffs (soft grey-beige), black corset with
   gold buttons, piping, chain, ring and tassel.
-- **Capelet** (`cape.py`): measured on outlines traced over the sheet's three views, with the collar,
-  lining, trim, folds and emblem colour from its detail panel (披肩). A short bell over the shoulders, open in
-  a wide V at the front: each front edge runs from the collar down across the bust (x 0.6 at z 9.7) and
-  round to an outer corner at the side (1.44, 9.12), with a turned-back facing marked by a gold fold line
-  along its upper part. It reaches 1.58 out at the sides and stands 1.25 out at the back; its hem is highest
-  at the back corners (9.28) and lowest at the centre back (9.09), where a lace frill hangs to 8.84. Double
-  gold lines follow the front edges and the hem, 8 folds fan out from the shoulders across the cloth into deep flutes at the hem (the hem lifting a
-  little on each crest; the folds fade out at the front edges, and a crest runs under each emblem), drawn fold
-  lines in soft grey-beige run down the hollows and crests, short lines gather into the collar's front corners, a beige lining
-  shows at the edges, and a standing collar, open at the front, rises round the neck. Four embroidered
-  chrysanthemums sit where the sheet circles them: two on the front panels (x ±1.10, z 9.67), two at the
-  back (x ±1.23, z 9.66). Its sections are ovals whose half-width, front depth and back depth are splines
-  in the level, fitted within 0.024 of the measured tables.
+- **Capelet** (`cape.py`): the user's Blender capelet (made after their reference drawing of it), fitted to
+  her at about 4.6 units a metre, its front opened round the ascot and jabot (closed as drawn, it hid them).
+  A short stand collar, open at the front in a V and edged in gold; shoulders that slope gently to a corner
+  at |x| 0.81 and flare out in a bell to pointed tips over the arms (1.58 out at z 9.65); the back hanging
+  longest (to z 9.06), so that from the front its beige lining shows under the side flares. Godet folds deepen
+  toward the hem, the front ones running diagonally from beside the collar to a step in the hem; drawn fold
+  lines run down the creases. Each front edge passes beside the brooch and round the jabot (0.05 clear of
+  them), then cuts out to a point (|x| 0.93 at z 9.63, the drawing's notch) and back to a pointed tab at
+  z 9.22. Double gold lines follow the front edges, the hem and the collar, mitred at the corners, and an
+  orange sunburst of twenty pointed petals with a gold button sits on her left front panel. The shape is
+  designed in numpy (`ck_surface`) and each of its 15 pieces (between the creases and sides; the front
+  panels cut where the edge turns) is written as a polynomial in its own parameters, within 0.0015.
 - **Sleeves and arms** (`arms.py`): measured on arm outlines traced over the sheet's front, side and back
   views, where the hair hides much of them. A balloon puff from under the capelet to the elbow (0.86 across
   and as deep, widest at z 8.47, its inner side straight), gathered into a small frilled band at 8.3-8.15; a
@@ -146,6 +212,18 @@ python3 examples/claude-chan/generate.py         # writes claude-chan-3d.arch (n
 node src/cli.js examples/claude-chan/claude-chan-3d.arch -o examples/claude-chan/claude-chan-3d.txt --lean --timeout 3600
 ```
 
+### Posterior hair-root regression tests
+
+The lower back locks start on the actual upper-hair surface, with its tangent plane,
+while keeping their lateral attachment positions (`BK_FAN`). Their sections open beneath
+the braid and clear the actual under-layer rather than a fixed depth floor. A strand
+given a ringlet keeps its original entrance when the hanging surfaces are refitted.
+
+```sh
+python3 -B -W error::RuntimeWarning -m unittest discover -s examples/claude-chan -p 'test_hair*.py'
+python3 -B -W error::RuntimeWarning -m unittest discover -s examples/claude-chan -p 'test_compact.py'
+```
+
 ### Checking against the sheet
 
 `sheetfit.py` reads a part's outline off the sheet's front, side and back views (row by row, in model units)
@@ -163,9 +241,8 @@ each colour overlaps, and with `--map 3` both maps printed as text. On the dress
 bows) 84% of the pixels agree. The arms are mostly hidden by hair on the sheet, so they were measured on
 outlines traced over it by hand; against those the model's edges are off by 0.03 to 0.05 on average in the
 front and side views (puff 0.01 to 0.02, forearm under 0.04, cuff and hand 0.03 to 0.08), while the back
-view draws the arms 0.1 to 0.2 closer to the body. The capelet was measured the same way: its outline is within 0.03 of the
-front and back views' average (the two traced sides differ by up to 0.12), its front edge within 0.015,
-its back edge on the side view within 0.014, and its hem and lace heights within 0.03. The dress was refined the same way: the
+view draws the arms 0.1 to 0.2 closer to the body. (The first capelet was measured the same way; it has since been
+replaced by the user's own design.) The dress was refined the same way: the
 model's borders were drawn as a surface-id map in each view and every traced stroke matched to its nearest
 border; the tabs, the overskirt's hem, the pleat count, the facing on her right and the emblems were
 changed where the two disagreed. The traced hem is now a median 0.09 from the
@@ -209,9 +286,41 @@ listed in `generate.py`.
 - **Hair.** A lock is a tube around a flow line on one guiding surface: a dome around the head for the
   first part of its length `t`, then an ellipse whose half-axes `hrx(t)`, `hry(t)` are fitted so the
   hair clears the shoulders, capelet, arms, book and skirt everywhere (the generator prints the
-  margin). Each lock has its own angle, drift, wave, layer, width and length. Its tip turns through
-  three quarters of a circle with the cross-section turning along, either sideways (a hook) or outward
-  (a scroll), and is a separate surface so the curl gets a fine mesh.
+  margin). Each lock has its own angle, drift, wave, layer, width and length. Its tip tapers to a point and flicks gently aside and out, and is a separate surface so the point gets a fine
+  mesh.
+- **The chest locks** (`chest_strands` in `hair.py`) are drawn from the user's tracing over the third
+  expression portrait, registered on the sheet and put into model units by the first capelet's emblems
+  (across: x ±1.10) and the chin, brooch and those emblems (down). Each strand's centre line and half-width follow the tracing in
+  the front view; its depth is worked out so it hangs: it lies on the capelet, blouse, corset and collar
+  (and on the strands laid before it) and, below the fullest point, falls straight. Above the tracing it
+  rises from under the jaw into the head. Centre line, side and thickness vectors are one polynomial each
+  in `t` (degree 20, within 0.005), and the lower half is a second surface so the curled tip gets a fine
+  mesh.
+- **The back locks** (`back_strands` in `hair.py`) are one curtain laid out as anime figures draw long back
+  hair (`BK_FAN`, `_fan_strand`): each strand's centre line in the back view leaves the braid falling
+  straight, eases out to its place across the curtain by z 9 (`BK_FAN_Z`, over the shoulder blades) and then
+  falls nearly straight, closing in by 4% a unit of drop; over its last 0.55 it tapers to a point and turns in
+  toward the middle. Neighbours never cross, and the tips are staggered into a soft V. There are seven broad
+  clumps, about four times as wide as thick, with a smooth section (`lsm`). (It replaced the
+  user's tracing of the sheet's back view, two locks that parted, bent in S-curves, twisted and wound into
+  ringlets, which read as twisted and weird.) The strands hang on the hair above the nape and on her clothes,
+  as close as they can lie: the generator runs itself for the clothes alone (about 3 s) and samples their
+  surfaces into a grid of how far back the cloth reaches, gaps bridged across; a strand lies just off it,
+  falls straight where the cloth falls away (under the capelet's hem), and lies only just above the strands
+  beneath (on the head and nape they lie side by side on the hair as they come out of the braid). So that no
+  strand is machine-smooth, each wanders across by up to 0.005 and varies in width, thickness and depth by
+  a few percent (sums of three waves of incommensurate lengths, their phases a formula in the strand's
+  number); more read as waves and lumps. Each strand is one clump (`BK_SUBS`), ending in a single point. Under the
+  braid, four short wide strands (`_under_braid`)
+  start right under the braid's lower edge at their own x (worked out from its ring, `braid_back`) and lie on
+  the hair already drawn on the back of the head (the generator's own lines so far, sampled into a grid like
+  the clothes, `head_back_grid`), the middle of their width resting on it so that their edges follow the head
+  round; the dark under-layer that showed there (where the crown locks close in toward the middle) is now
+  covered from behind. The section is turned square to the line smoothed over about 0.1, so that it does not
+  swing at every small kink. A long strand is fitted in as many polynomial pieces as keep it within 0.006,
+  joined exactly. A strand can still end in a ringlet (`BK_CURL`, `curl_xyz`): a helix about an upright axis
+  written as it is, in its angle (fitting a fast-starting helix with polynomials times sines gave coefficients
+  near 10^8 that cancel each other, and the surface came apart); none does now.
 - **Head turn.** The generator draws the head's parts inside a turned block: each coordinate is
   replaced by a fixed combination of all three (a rotation about the top of the neck). The long locks
   use the same rotation with an angle that eases from the head's to zero down the lock, hb(t), so they

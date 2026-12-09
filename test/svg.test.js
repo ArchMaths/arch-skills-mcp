@@ -9,7 +9,7 @@ import {SvgRenderer, parseLength} from '../src/svg/render.js';
 import {flattenOps, groupRegions, displayColor, gradientBands} from '../src/svg/regions.js';
 import {regionExpression, lineEquation, quantumFormatter, fmt} from '../src/svg/inequality.js';
 import {planLines} from '../src/svg/lines.js';
-import {convertSvg} from '../src/svg/index.js';
+import {convertSvg, bridgedRing} from '../src/svg/index.js';
 import {layerOps, fitLayer, archOver, archShown, CLEAR, nearestDrawable} from '../src/svg/layers.js';
 import {joinedRuns, outlineRuns, runCoverage, concaveCorners, toIntPaths} from '../src/svg/outline.js';
 import {parseScript} from '../src/script.js';
@@ -280,10 +280,10 @@ test('quantum formatting and numbers are exact and never use exponents', () => {
     assert.equal(fmt(-1234567.89), '-1234568');
 });
 
-test('convertSvg writes a scene script the parser accepts, in both modes', () => {
+test('convertSvg with inequalities writes a scene script the parser accepts, in both modes', () => {
     const svg = readFileSync(new URL('../examples/svg/lighthouse.svg', import.meta.url), 'utf8');
     for (const flatten of [false, true]) {
-        const {script, stats, warnings, info} = convertSvg(svg, {flatten});
+        const {script, stats, warnings, info} = convertSvg(svg, {flatten, polygons: false});
         const {steps, title} = parseScript(script);
         assert.equal(title, 'Lighthouse at dusk');
         assert.equal(steps.filter(s => s.kind === 'create').length, stats.entries);
@@ -291,8 +291,10 @@ test('convertSvg writes a scene script the parser accepts, in both modes', () =>
         assert.equal(stats.mode, flatten ? 'flatten' : 'ordered');
         const settings = steps.find(s => s.kind === 'set').settings;
         // Thin strokes are point lists in ordered mode, equations (with breakpoint detection) when flattening.
-        assert.deepEqual(settings.map(s => s.name), ['implicitPrecision', 'showAxes', 'showAxisNumbers', 'gridStyle',
-            ...(flatten ? ['autoBreakpointDetection'] : ['orderedDrawing', 'smartColorInversion'])]);
+        // Both drawing settings are always written: Arch 2.0.09 switched them on for new documents.
+        assert.deepEqual(settings.map(s => [s.name, s.value]), [['implicitPrecision', '4'], ['showAxes', false], ['showAxisNumbers', false],
+            ['gridStyle', 'hidden'], ['autoBreakpointDetection', flatten], ['orderedDrawing', !flatten],
+            ...(flatten ? [] : [['smartColorInversion', false]])]);
         assert.ok(info.some(i => /filters are ignored/.test(i)));
         assert.ok(Array.isArray(warnings));
         // Every region is a strict inequality (fill only, no outline) with an explicit opacity.
@@ -305,7 +307,7 @@ test('convertSvg writes a scene script the parser accepts, in both modes', () =>
         if (!flatten) assert.equal(steps.filter(s => s.kind === 'create' && s.expr.startsWith('/-/')).length, stats.outlineEntries + stats.lineEntries);
         if (!flatten) assert.equal(steps.findIndex(s => s.kind === 'text'), steps.findLastIndex(s => s.kind === 'create') + 1);
     }
-    const ordered = convertSvg(svg).stats, flat = convertSvg(svg, {flatten: true}).stats;
+    const ordered = convertSvg(svg, {polygons: false}).stats, flat = convertSvg(svg, {flatten: true}).stats;
     assert.ok(ordered.entries < 0.6 * flat.entries && ordered.edges < 0.6 * flat.edges, `${JSON.stringify(ordered)} vs ${JSON.stringify(flat)}`);
     assert.throws(() => convertSvg(svg, {precision: 50}), /precision/);
 });
@@ -372,10 +374,15 @@ test('standard source-over preserves opacity and has no spurious white contribut
 test('ordered conversion disables color inversion; flatten retains legacy white-canvas handling', () => {
     const svg = '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="white"/></svg>';
     const current = convertSvg(svg);
+    const inequality = convertSvg(svg, {polygons: false});
     const legacy = convertSvg(svg, {flatten: true});
-    assert.match(current.script, /orderedDrawing=true smartColorInversion=false/);
-    assert.match(current.script, /color=#ffffff opacity=1/);
+    assert.equal(current.stats.fills, 'polygon');
+    assert.equal(legacy.stats.fills, 'inequality');
+    for (const {script} of [current, inequality]) assert.match(script, /orderedDrawing=true smartColorInversion=false/);
+    assert.match(current.script, /^polygon\(S1,4,V1,V2,V3,V4\) \| color=#ffffff opacity=0 label=none fill=#ffffff$/m);
+    assert.match(inequality.script, /color=#ffffff opacity=1/);
     assert.doesNotMatch(legacy.script, /smartColorInversion|orderedDrawing=true/);
+    assert.match(legacy.script, /orderedDrawing=false/);
     assert.equal(legacy.stats.regions, 0);
     assert.ok(legacy.info.some(note => /White areas are left empty/.test(note)));
     // Force the renderer's thin-stroke path rather than converting the stroke into a fill.
@@ -426,11 +433,11 @@ test('concave corners are carved from the fill only where the outline paints the
     assert.deepEqual(concaveCorners(shape, 1.9 * half, cover, () => true), []);
 });
 
-test('a shape with many holes is tiled into entries under the edge limit', () => {
+test('with inequalities, a shape with many holes is tiled into entries under the edge limit', () => {
     let holes = '';
     for (let i = 0; i < 20; i++) for (let j = 0; j < 10; j++) holes += `<rect x="${5 + i * 10}" y="${5 + j * 10}" width="4" height="4" fill="#fff"/>`;
     const svg = `<svg viewBox="0 0 210 110"><rect width="210" height="110" fill="#1e88e5"/>${holes}</svg>`;
-    const {script, stats} = convertSvg(svg, {maxEdges: 200});
+    const {script, stats} = convertSvg(svg, {maxEdges: 200, polygons: false});
     const fills = parseScript(script).steps.filter(s => s.kind === 'create' && s.expr.startsWith('cos('));
     assert.ok(fills.length > 4, `${fills.length} entries`);
     for (const f of fills) assert.ok((f.expr.match(/heaviside\(/g) || []).length / 3 <= 200 + 8);
@@ -461,4 +468,70 @@ test('an SVG without viewBox or size is framed around its content', () => {
     const {stats, script} = convertSvg('<svg><rect x="100" y="50" width="20" height="10" fill="red"/></svg>');
     assert.deepEqual(stats.viewBox, {x: 100, y: 50, width: 20, height: 10});
     assert.match(script, /@view x=99\.2\.\.120\.8 y=-60\.4\.\.-49\.6/);
+});
+
+// Even-odd point in polygon, as Arch fills a polygon (Arch 2.0.09).
+const evenOdd = (ring, x, y) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i], b = ring[j];
+        if ((a.Y > y) !== (b.Y > y) && x < (b.X - a.X) * (y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+    }
+    return inside;
+};
+
+test('bridgedRing joins holes, islands and separate parts into one even-odd polygon', () => {
+    const square = (x0, y0, x1, y1) => [{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}];
+    // A square with a hole and an island in the hole, a separate square, and another part with a hole.
+    const rings = P.components(P.normalize([square(0, 0, 100, 100), square(30, 30, 70, 70).reverse(), square(45, 45, 55, 55),
+        square(120, 0, 150, 30), square(0, 120, 60, 180), square(20, 140, 40, 160).reverse()])).flat();
+    assert.equal(rings.length, 6);
+    const ring = bridgedRing(rings);
+    assert.equal(ring.length, rings.reduce((n, r) => n + r.length, 0) + 2 * (rings.length - 1));
+    let checked = 0;
+    for (let x = -5.5; x < 160; x += 1.5)
+        for (let y = -5.5; y < 190; y += 1.5) {
+            assert.equal(evenOdd(ring, x, y), P.contains(rings, x, y), `point ${x},${y}`);
+            checked++;
+        }
+    assert.ok(checked > 10000);
+    assert.deepEqual(bridgedRing([]), []);
+});
+
+test('polygon mode: filled polygons over hidden vertex points, named per prefix', () => {
+    const svg = readFileSync(new URL('../examples/svg/lighthouse.svg', import.meta.url), 'utf8');
+    const {script, stats, warnings} = convertSvg(svg, {namePrefix: 'F2'});
+    assert.deepEqual(warnings, []);
+    const {steps} = parseScript(script);
+    const points = steps.filter(s => s.kind === 'create' && /^point\(/.test(s.expr));
+    const polygons = steps.filter(s => s.kind === 'create' && /^polygon\(/.test(s.expr));
+    assert.equal(stats.fills, 'polygon');
+    assert.equal(stats.outlineEntries, 0);
+    assert.equal(stats.pointEntries, points.length);
+    assert.equal(stats.polygonEntries, polygons.length);
+    assert.equal(stats.entries, steps.filter(s => s.kind === 'create').length);
+    assert.equal(stats.estimatedDrawMs, 0);
+    // Each vertex is defined once, before the first polygon that uses it; polygons list exactly n of them.
+    const defined = new Map();
+    for (const step of steps.filter(s => s.kind === 'create')) {
+        const point = /^point\((F2V\d+),/.exec(step.expr);
+        if (point) {
+            assert.ok(!defined.has(point[1]));
+            defined.set(point[1], step.line);
+            assert.deepEqual(step.style, {visible: false, label: {mode: 'none'}});
+            continue;
+        }
+        const polygon = /^polygon\((F2S\d+),(\d+),(.*)\)$/.exec(step.expr);
+        if (!polygon) continue;
+        const names = polygon[3].split(',');
+        assert.equal(names.length, Number(polygon[2]));
+        assert.ok(names.every(n => defined.get(n) < step.line), step.expr);
+        // Transparent outline (it would show the bridges); the fill carries the colour and opacity.
+        assert.equal(step.style.color.a, 100);
+        assert.deepEqual({h: step.style.fill.h, s: step.style.fill.s, b: step.style.fill.b}, {h: step.style.color.h, s: step.style.color.s, b: step.style.color.b});
+        assert.equal(step.style.label.mode, 'none');
+    }
+    assert.match(script, /^@set .*orderedDrawing=true smartColorInversion=false$/m);
+    assert.throws(() => convertSvg(svg, {polygons: true, flatten: true}), /do not combine/);
+    assert.throws(() => convertSvg(svg, {polygons: true, namePrefix: 'f-2'}), /namePrefix/);
 });

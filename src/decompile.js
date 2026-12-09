@@ -20,6 +20,15 @@ function colorOptions(color, expressions = {}) {
     return out;
 }
 
+// Arch 2.0.09 polygon fill: null is no fill; a is transparency in percent, as for line colours.
+function fillOptions(fill) {
+    if (fill === null) return ['fill=none'];
+    if (!fill || typeof fill !== 'object') return [];
+    const out = [`fill=hsb(${['h', 's', 'b'].map(k => num(fill[k] ?? 0)).join(',')})`];
+    if (fill.a) out.push(`fillOpacity=${num(Math.round((100 - fill.a) / 100 * 1e9) / 1e9)}`);
+    return out;
+}
+
 function sliderOptions(entry) {
     const out = [];
     if (Number.isFinite(entry.min)) out.push(`min=${num(entry.min)}`);
@@ -30,7 +39,9 @@ function sliderOptions(entry) {
     return out;
 }
 
-export function decompile(saveText) {
+// meshSource: how the script should name the save file itself, for its WebGL mesh (Arch 2.0.09), which a
+// script cannot spell out: "@mesh <meshSource>" imports it from there, layers and all, unchanged.
+export function decompile(saveText, {meshSource} = {}) {
     let state;
     try {
         state = typeof saveText === 'string' ? JSON.parse(saveText) : saveText;
@@ -68,6 +79,14 @@ export function decompile(saveText) {
     const entries = state.entries.filter(e => !e?.isAutoCreatedPlot).flatMap(entry => [entry,
         ...autoPlots.filter(p => entry?.type === 'custom_function_definition' &&
             new RegExp(`^[xyz]\\s*=\\s*${entry.name}\\s*\\(`, 'i').test(p.expr))]);
+    // Arch 2.1's parallelplane3D through a polygon or a solid's face adds a hidden helper plane after itself
+    // and refers to that instead. Write each helper before its first user, as an ordinary (hidden) plane.
+    for (const helper of entries.filter(e => e?.autoSpatialPlane && e.name)) {
+        const key = String(helper.name).toLowerCase();
+        const from = entries.indexOf(helper);
+        const user = entries.findIndex(e => e !== helper && (e?.objectDependencies || e?.dependencies || []).includes(key));
+        if (user >= 0 && user < from) entries.splice(user, 0, ...entries.splice(from, 1));
+    }
     for (const entry of entries) {
         if (!entry || typeof entry !== 'object') continue;
         if (entry.type === 'advanced_custom_function_definition') {
@@ -102,10 +121,12 @@ export function decompile(saveText) {
             if (entry.labelMode === 'none') options.push('label=none');
             if (entry.labelMode === 'label' && entry.labelText) options.push(`label="${String(entry.labelText).replace(/"/g, "'")}"`);
             if (entry.geometryType === 'point' && entry.dragEnabled === 0) options.push('fixed');
+            if (['polygon', 'polyeq'].includes(entry.geometryType)) options.push(...fillOptions(entry.gammaPolygonFill));
             if (entry.pointOnObject && !entry.autoPolyeqVertex) options.push(...sliderOptions(entry));
         }
-        if (entry.autoPolyeqVertex && entry.name) {
-            // polyeq(...) recreates its vertex points; only re-apply their styling.
+        if ((entry.autoPolyeqVertex || entry.autoSpatialVertex) && entry.name) {
+            // polyeq(...) and Arch 2.1's 3D solids (tetrahedron3D, prism3D, ...) recreate their vertex points;
+            // only re-apply their styling.
             if (entry.playState === 1) options.push('play');
             if (options.length) lines.push(`@style ${entry.name} | ${options.join(' ')}`);
             continue;
@@ -147,9 +168,23 @@ export function decompile(saveText) {
     // Saved as Arch's mesh step; the setting is the slider value 20/step (default step 5, value 4).
     if (Number.isFinite(state.implicitPrecisionStep) && state.implicitPrecisionStep > 0 && state.implicitPrecisionStep !== 5)
         add('implicitPrecision', Math.round(20 / state.implicitPrecisionStep * 1000) / 1000);
-    if (state.autoBreakpointDetectionEnabled) add('autoBreakpointDetection', true);
-    if (state.orderedDrawingEnabled) add('orderedDrawing', true);
+    // Arch 2.0.09 switched both on for new documents (2.0.05 and older: off), so either value is written:
+    // a script that leaves one out gets the default of the Arch that builds it. Files that lack them load as off.
+    add('autoBreakpointDetection', state.autoBreakpointDetectionEnabled === true);
+    add('orderedDrawing', state.orderedDrawingEnabled === true);
+    if (state.coordinateLocked === true) add('coordinateLocked', true);
     if (settings.length) lines.push(`@set ${settings.join(' ')}`);
+
+    if (state.webglMesh) {
+        const layers = state.webglMesh.layers?.length ?? 0;
+        if (meshSource) {
+            lines.push(`# WebGL mesh, ${layers} layer(s), imported from the original save file (keep it, or point this line at a copy)`);
+            lines.push(`@mesh ${/\s/.test(meshSource) ? `"${meshSource}"` : meshSource}`);
+            if (state.webglMesh.nativePreviewEntries?.length || state.webglMesh.nativePreviewFaces)
+                warnings.push('The WebGL mesh listed entries to show while it loads; the rebuilt file shows them all along.');
+        } else warnings.push(`Dropped the WebGL mesh (${layers} layer(s)): decompile the file by path to keep it.`);
+    }
+    if (state.pondArchParametricAtlas) warnings.push('Dropped a WebGL mesh in an older Arch format, which scripts cannot import.');
 
     if (state.showPlaybackControls) {
         const frames = [`total=${num(state.totalFrames ?? 100)}`, `fps=${num(state.playbackFPS ?? 10)}`];

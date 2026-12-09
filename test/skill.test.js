@@ -74,18 +74,21 @@ test('the skill only mentions guide topics and CLI flags that exist', () => {
     assert.ok(tableTopics.length >= 8);
     for (const t of [...topics, ...tableTopics]) assert.ok(GUIDE_TOPICS[t], `skill mentions unknown topic ${t}`);
     const svgHelp = spawnSync(process.execPath, [fileURLToPath(new URL('../src/svg2arch.js', import.meta.url)), '--help'], {encoding: 'utf8'}).stdout;
-    const help = runCli(['--help']).stdout + svgHelp;
+    const meshHelp = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mesh2arch.js', import.meta.url)), '--help'], {encoding: 'utf8'}).stdout;
+    const help = runCli(['--help']).stdout + svgHelp + meshHelp;
     for (const flag of new Set(skill.match(/(?<![\w-])--[a-z][a-z-]+/g))) assert.ok(help.includes(flag), `skill mentions unknown flag ${flag}`);
     // Keep the always-loaded part small; details live behind --guide.
     assert.ok(skill.length < 9000, `SKILL.md is ${skill.length} bytes`);
 });
 
-test('skill and guide track bundled 2.0.05 syntax and dynamic styles', () => {
+test('skill and guide track bundled 2.1.04 syntax and dynamic styles', () => {
     const skill = readFileSync(SKILL_SOURCE, 'utf8');
     const guide = readGuide();
     for (const text of [skill, guide]) {
-        assert.match(text, /appVersion=20005/);
-        assert.match(text, /18982f5/);
+        assert.match(text, /appVersion=20104/);
+        assert.match(text, /7c91ca0/);
+        assert.match(text, /point3D\(P,x,y,z\)/);
+        assert.match(text, /orderedDrawing=false/);
         assert.match(text, /smartColorInversion=false/);
         assert.match(text, /thickness="2\+3\*/);
         assert.match(text, /opacity="0\.3\+0\.5\*/);
@@ -94,6 +97,7 @@ test('skill and guide track bundled 2.0.05 syntax and dynamic styles', () => {
         assert.doesNotMatch(text, /cannot be `e x y z`|labels are not drawn/);
     }
     assert.match(readGuideTopics('format'), /zero allowed/);
+    assert.match(readGuideTopics('geometry'), /3D geometry commands[\s\S]*volume3D/);
     assert.match(readGuideTopics('syntax'), /auto-created/);
     assert.match(readGuideTopics('mistakes'), /label bug[\s\S]*fixed/);
     assert.match(readGuideTopics('script'), /expression strings/);
@@ -102,7 +106,7 @@ test('skill and guide track bundled 2.0.05 syntax and dynamic styles', () => {
 test('README records upstream provenance and MCP export controls', () => {
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
     assert.match(readme, /https:\/\/github\.com\/ArchMaths\/arch-skills-mcp\.git/);
-    assert.match(readme, /cf94850a5f03fe074b66fab3af6c2501aa6fa241677bfb242ddbeb89f9065392/);
+    assert.match(readme, /c4f150f64eb495efb17dc20ad67d7d888f21841776e24ca47fcb164751f7573f/);
     assert.match(readme, /timeout_seconds/);
     assert.match(readme, /lean/);
     assert.match(readme, /standard alpha blending/);

@@ -8,6 +8,7 @@
     "arch-mcp": "src/mcp.js",
     "svg2arch": "src/svg2arch.js",
     "svg2arch-anim": "src/svg2arch-anim.js",
+    "mesh2arch": "src/mesh2arch.js",
     "svgsurf": "src/svgsurf.js"
   },
   "scripts": {

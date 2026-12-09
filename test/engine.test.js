@@ -1,7 +1,9 @@
 // End-to-end tests against the real Arch page (needs Chrome/Chromium).
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync, readdirSync, mkdtempSync, copyFileSync, rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {inflateSync} from 'node:zlib';
 import {ArchEngine} from '../src/engine.js';
 import {decompile} from '../src/decompile.js';
@@ -124,16 +126,70 @@ test('JavaScript problems are reported, and loops time out', async () => {
     assert.ok(thrower.warnings.some(w => w.line === 1 && /boom threw "kaboom" \d+ time/.test(w.message)));
 });
 
+test('a page that crashes (e.g. out of memory) fails the run at once instead of hanging it', async () => {
+    const crashing = new ArchEngine();
+    try {
+        const load = crashing._loadPage.bind(crashing);
+        crashing._loadPage = async () => {
+            const slot = await load();
+            const cdp = await slot.context.newCDPSession(slot.page);
+            cdp.send('Page.crash').catch(() => {});
+            await slot.crashed;
+            return slot;
+        };
+        const started = Date.now();
+        const result = await crashing.run('y=x^2', {screenshot: true, timeoutMs: 60000});
+        assert.equal(result.ok, false);
+        assert.match(result.errors[0].message, /Building the scene failed: the browser page crashed/);
+        assert.ok(Date.now() - started < 30000, 'did not wait for the timeout');
+    } finally {
+        await crashing.close();
+    }
+});
+
 test('the page can reach neither local files nor the network', async () => {
     const slot = await engine.acquire();
     try {
-        const probe = await slot.page.evaluate(async () => {
-            const tryFetch = url => fetch(url).then(() => 'reached', () => 'blocked');
-            return {secure: isSecureContext, file: await tryFetch('file:///etc/hosts'), net: await tryFetch('https://example.com/')};
-        });
-        assert.deepEqual(probe, {secure: true, file: 'blocked', net: 'blocked'});
+        // Arch 2.0.09+ loads its code from /arch-assets/ (2.0.09 also /gamma/assets/); those folders are all the page gets.
+        const asset = '/' + readdirSync(new URL('../arch-assets/', import.meta.url), {recursive: true}).find(f => String(f).endsWith('.js')).replace(/\\/g, '/');
+        const probe = await slot.page.evaluate(async asset => {
+            const tryFetch = url => fetch(url).then(r => r.ok ? 'reached' : 'blocked', () => 'blocked');
+            const repo = ['/package.json', '/src/engine.js', '/README.md', '/arch-assets/%2e%2e/package.json',
+                '/arch-assets/..%2fpackage.json', '/gamma/%2e%2e/src/engine.js', '/arch-assets/%2e%2e/%2e%2e/etc/hosts'];
+            return {secure: isSecureContext, file: await tryFetch('file:///etc/hosts'), net: await tryFetch('https://example.com/'),
+                arch: await tryFetch('/arch-assets' + asset), repo: await Promise.all(repo.map(tryFetch))};
+        }, asset);
+        assert.deepEqual(probe, {secure: true, file: 'blocked', net: 'blocked', arch: 'reached', repo: Array(7).fill('blocked')});
     } finally {
         await slot.context.close();
+    }
+});
+
+test('pages open without Arch 2.1\'s tour banner, with the plot area beside the sidebar', async () => {
+    const slot = await engine.acquire();
+    try {
+        const state = await slot.page.evaluate(() => {
+            const invite = document.getElementById('arch-tour-invite');
+            const r = window.archInstance.canvasContainer.getBoundingClientRect();
+            return {banner: Boolean(invite && !invite.hidden), right: r.right, width: r.width, height: r.height};
+        });
+        assert.equal(state.banner, false);
+        // svg2arch fits pictures to this area (CANVAS in src/svg/index.js).
+        assert.deepEqual({right: state.right, width: state.width, height: state.height}, {right: 1280, width: 870, height: 800});
+    } finally {
+        await slot.context.close();
+    }
+});
+
+test('a split Arch build copied without its asset folders fails at once with the reason', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arch-split-'));
+    const lone = new ArchEngine({htmlPath: join(dir, 'index.html')});
+    try {
+        copyFileSync(new URL('../index.html', import.meta.url), join(dir, 'index.html'));
+        await assert.rejects(lone.run('y=x', {screenshot: false}), /arch-assets\/, which must sit next to index\.html/);
+    } finally {
+        await lone.close();
+        rmSync(dir, {recursive: true, force: true});
     }
 });
 
@@ -212,7 +268,7 @@ test('implicitPrecision reaches the save file and decompiles back', async () => 
     const result = await engine.run('surface(sin(u)*cos(v),sin(u)*sin(v),cos(u),u,0,pi,v,0,2*pi) | ref=ball\n@view 3d\n@set implicitPrecision=10', {screenshot: false});
     assert.deepEqual(result.errors, []);
     assert.equal(JSON.parse(result.json).implicitPrecisionStep, 2);
-    assert.match(decompile(result.json).script, /^@set .*implicitPrecision=10$/m);
+    assert.match(decompile(result.json).script, /^@set .*implicitPrecision=10(?: |$)/m);
 });
 
 test('unreadable lines and empty parameter ranges are reported', async () => {
@@ -233,9 +289,9 @@ test('t can name a variable or an operator (Arch 12201+)', async () => {
     assert.equal(byName(result, 't').value, 2);
 });
 
-test('an SVG drawing converts to layers that build, reload identically and keep their drawing order', async () => {
+test('an SVG drawing converts to inequality layers that build, reload identically and keep their drawing order', async () => {
     const svg = readFileSync(new URL('../examples/svg/lighthouse.svg', import.meta.url), 'utf8');
-    const conversion = convertSvg(svg);
+    const conversion = convertSvg(svg, {polygons: false});
     const result = await engine.run(conversion.script, {screenshot: false, timeoutMs: 120000});
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.warnings, []);
@@ -320,25 +376,91 @@ test('svg2arch shows translucent and near-white paint as the SVG does', async ()
         <rect x="-300" y="-250" width="500" height="150" fill="#ffffff" fill-opacity="0.5"/>
         <rect x="-300" y="0" width="500" height="150" fill="#000000" fill-opacity="0.3"/>
         <rect x="-150" y="180" width="300" height="80" fill="#f0f0f0"/></svg>`;
+    for (const polygons of [true, false]) {
+        const conversion = convertSvg(svg, {polygons});
+        const result = await engine.run(conversion.script, {timeoutMs: 60000});
+        assert.ok(result.ok, JSON.stringify(result.errors));
+        const shot = (x, y) => svgAt(result.png, conversion.stats, x, y);
+        const blue = [0x1e, 0x88, 0xe5];
+        close(shot(-300, -50), blue, 3, 'blue');
+        close(shot(-100, -175), blue.map(v => (v + 255) / 2), 6, 'white 50% over blue');
+        close(shot(100, -175), [255, 255, 255], 3, 'white 50% over the canvas');
+        close(shot(-100, 75), blue.map(v => v * 0.7), 6, 'black 30% over blue');
+        close(shot(100, 75), [178, 178, 178], 6, 'black 30% over the canvas');
+        close(shot(-100, 220), [240, 240, 240], 4, 'near-white #f0f0f0 over blue and canvas');
+        close(shot(100, 220), [240, 240, 240], 4, 'near-white #f0f0f0 over the canvas');
+    }
+});
+
+test('svg2arch polygons: holes, islands and separate parts fill exactly, bridges never show', async () => {
+    const circle = (cx, cy, r) => `M${cx - r},${cy} a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0 Z`;
+    const svg = `<svg viewBox="-400 -300 800 600">
+        <path fill-rule="evenodd" fill="#d00000" d="${circle(-150, 0, 200)} ${circle(-150, 0, 100)} ${circle(-150, 0, 40)}"/>
+        <path fill="#0000ff" d="M100,-200 h100 v100 h-100 Z M250,-200 h100 v100 h-100 Z"/>
+        <rect x="150" y="-180" width="150" height="60" fill="#00ff00" fill-opacity="0.5"/></svg>`;
     const conversion = convertSvg(svg);
     const result = await engine.run(conversion.script, {timeoutMs: 60000});
     assert.ok(result.ok, JSON.stringify(result.errors));
+    assert.deepEqual(result.warnings, []);
+    const state = JSON.parse(result.json);
+    const polygons = state.entries.filter(e => e.geometryType === 'polygon');
+    assert.equal(polygons.length, conversion.stats.polygonEntries);
+    assert.ok(polygons.every(p => p.color.a === 100 && p.gammaPolygonFill && p.labelMode === 'none'));
+    assert.ok(state.entries.filter(e => e.geometryType === 'point').every(p => p.visible === false && p.labelMode === 'none'));
     const shot = (x, y) => svgAt(result.png, conversion.stats, x, y);
-    const blue = [0x1e, 0x88, 0xe5];
-    close(shot(-300, -50), blue, 3, 'blue');
-    close(shot(-100, -175), blue.map(v => (v + 255) / 2), 6, 'white 50% over blue');
-    close(shot(100, -175), [255, 255, 255], 3, 'white 50% over the canvas');
-    close(shot(-100, 75), blue.map(v => v * 0.7), 6, 'black 30% over blue');
-    close(shot(100, 75), [178, 178, 178], 6, 'black 30% over the canvas');
-    close(shot(-100, 220), [240, 240, 240], 4, 'near-white #f0f0f0 over blue and canvas');
-    close(shot(100, 220), [240, 240, 240], 4, 'near-white #f0f0f0 over the canvas');
+    close(shot(-150, 0), [208, 0, 0], 4, 'island inside the hole');
+    close(shot(-150, -150), [208, 0, 0], 4, 'ring');
+    close(shot(125, -190), [0, 0, 255], 4, 'first square');
+    close(shot(325, -110), [0, 0, 255], 4, 'second square, same shape');
+    close(shot(225, -110), [255, 255, 255], 3, 'between the two squares');
+    close(shot(175, -150), [0, 128, 128], 6, 'green 50% over blue');
+    close(shot(225, -150), [128, 255, 128], 6, 'green 50% over the canvas');
+    // Any bridge to the hole or the island crosses this circle inside the hole: every pixel on it stays white.
+    for (let i = 0; i < 1440; i++) {
+        const t = 2 * Math.PI * i / 1440;
+        close(shot(-150 + 70 * Math.cos(t), 70 * Math.sin(t)), [255, 255, 255], 3, `hole at angle ${i / 4} degrees`);
+    }
 });
 
-test('svg2arch outlines give filled shapes sharp corners, convex and concave', async () => {
+test('svg2arch polygons: the lighthouse builds, reloads identically and decompiles back', async () => {
+    const svg = readFileSync(new URL('../examples/svg/lighthouse.svg', import.meta.url), 'utf8');
+    const conversion = convertSvg(svg);
+    const result = await engine.run(conversion.script, {screenshot: false, timeoutMs: 120000});
+    assert.ok(result.ok, JSON.stringify(result.errors));
+    assert.deepEqual(result.warnings, []);
+    const state = JSON.parse(result.json);
+    assert.equal(state.entries.length, conversion.stats.entries);
+    assert.equal(state.entries.filter(e => e.geometryType === 'polygon').length, conversion.stats.polygonEntries);
+    const again = await engine.run(decompile(result.json).script, {screenshot: false, timeoutMs: 120000});
+    assert.ok(again.ok, JSON.stringify(again.errors));
+    const fills = s => JSON.parse(s).entries.filter(e => e.geometryType === 'polygon').map(e => [e.expr, e.gammaPolygonFill, e.color]);
+    assert.deepEqual(fills(again.json), fills(result.json));
+});
+
+test('runs of literal points are added together, and unusual lines still get their own checks', async () => {
+    const plain = Array.from({length: 40}, (_, i) => `point(Q${i},${i},${i / 2}) | hidden label=none`);
+    const source = [...plain.slice(0, 20), 'point(q3,9,9) | hidden', ...plain.slice(20, 30), 'point(R1,1,1) | ref=r1', ...plain.slice(30),
+        'polygon(poly,3,Q0,Q10,Q39)'].join('\n');
+    const result = await engine.run(source, {screenshot: false});
+    assert.deepEqual(result.errors.map(e => [e.line, /already taken/.test(e.message)]), [[21, true]]);
+    const state = JSON.parse(result.json);
+    const points = state.entries.filter(e => e.geometryType === 'point');
+    assert.equal(points.length, 41);
+    assert.deepEqual(points.filter(p => /^Q/.test(p.name)).map(p => [p.name, p.visible, p.labelMode]),
+        plain.map((_, i) => [`Q${i}`, false, 'none']));
+    assert.ok(result.objects.find(o => o.name === 'Q39').meaningful);
+    assert.ok(result.objects.find(o => o.name === 'poly').meaningful);
+    // Creation order follows the script, as when each point goes through Arch's Agent.
+    const order = state.entries.map(e => e.creationOrder);
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test('svg2arch polygons, and inequalities with outlines, give filled shapes sharp corners, convex and concave', async () => {
     const svg = `<svg viewBox="-400 -300 800 600"><rect x="-300" y="-200" width="200" height="200" fill="#1e88e5"/>
         <rect x="0" y="-200" width="300" height="300" fill="#e53935"/><rect x="100" y="-100" width="100" height="100" fill="#ffffff"/></svg>`;
-    for (const outlines of [true, false]) {
-        const conversion = convertSvg(svg, {outlines});
+    // Polygons are exact; inequalities need their outlines.
+    for (const [options, exact] of [[{}, true], [{polygons: false, outlines: true}, true], [{polygons: false, outlines: false}, false]]) {
+        const conversion = convertSvg(svg, options);
         const result = await engine.run(conversion.script, {timeoutMs: 60000});
         assert.ok(result.ok, JSON.stringify(result.errors));
         // Sample 2 px from each corner, along its diagonal.
@@ -348,7 +470,7 @@ test('svg2arch outlines give filled shapes sharp corners, convex and concave', a
         const corners = [near(shot(-300 + d, -200 + d), [0x1e, 0x88, 0xe5]), near(shot(-100 - d, -d), [0x1e, 0x88, 0xe5]),
             near(shot(100 + d, -100 + d), [255, 255, 255]), near(shot(200 - d, -d), [255, 255, 255])];
         // Arch's sampled fill alone cuts convex corners and rounds concave ones by a few pixels.
-        if (outlines) assert.deepEqual(corners, [true, true, true, true]);
+        if (exact) assert.deepEqual(corners, [true, true, true, true], JSON.stringify(options));
         else assert.ok(corners.includes(false), 'the test can tell');
     }
 });
