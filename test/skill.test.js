@@ -81,12 +81,13 @@ test('the skill only mentions guide topics and CLI flags that exist', () => {
     assert.ok(skill.length < 9000, `SKILL.md is ${skill.length} bytes`);
 });
 
-test('skill and guide track bundled 2.0.09 syntax and dynamic styles', () => {
+test('skill and guide track bundled 2.1.04 syntax and dynamic styles', () => {
     const skill = readFileSync(SKILL_SOURCE, 'utf8');
     const guide = readGuide();
     for (const text of [skill, guide]) {
-        assert.match(text, /appVersion=20009/);
-        assert.match(text, /b301417/);
+        assert.match(text, /appVersion=20104/);
+        assert.match(text, /7c91ca0/);
+        assert.match(text, /point3D\(P,x,y,z\)/);
         assert.match(text, /orderedDrawing=false/);
         assert.match(text, /smartColorInversion=false/);
         assert.match(text, /thickness="2\+3\*/);
@@ -96,6 +97,7 @@ test('skill and guide track bundled 2.0.09 syntax and dynamic styles', () => {
         assert.doesNotMatch(text, /cannot be `e x y z`|labels are not drawn/);
     }
     assert.match(readGuideTopics('format'), /zero allowed/);
+    assert.match(readGuideTopics('geometry'), /3D geometry commands[\s\S]*volume3D/);
     assert.match(readGuideTopics('syntax'), /auto-created/);
     assert.match(readGuideTopics('mistakes'), /label bug[\s\S]*fixed/);
     assert.match(readGuideTopics('script'), /expression strings/);
@@ -104,7 +106,7 @@ test('skill and guide track bundled 2.0.09 syntax and dynamic styles', () => {
 test('README records upstream provenance and MCP export controls', () => {
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
     assert.match(readme, /https:\/\/github\.com\/ArchMaths\/arch-skills-mcp\.git/);
-    assert.match(readme, /af282e5f85c76f1b87bb6b2d30c1fc66d821dac202aa977240ffa9c71fb89aa4/);
+    assert.match(readme, /c4f150f64eb495efb17dc20ad67d7d888f21841776e24ca47fcb164751f7573f/);
     assert.match(readme, /timeout_seconds/);
     assert.match(readme, /lean/);
     assert.match(readme, /standard alpha blending/);

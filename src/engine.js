@@ -20,12 +20,14 @@ export const PREVIEW_MS = 2000;
 const PAGE_ORIGIN = 'https://arch.invalid';
 const PAGE_URL = PAGE_ORIGIN + '/index.html';
 // Arch 2.0.09+ is deployed split: index.html loads its scripts, styles, WASM and images from
-// these folders (root-relative URLs), which sit next to index.html.
+// these folders (root-relative URLs), which sit next to index.html. 2.0.11+ uses arch-assets/ only;
+// gamma/ is for 2.0.09 builds given with ARCH_HTML.
 const ASSET_DIRS = ['arch-assets', 'gamma'];
 // Model textures are sampled once per vertex: a larger image adds nothing but decoding time.
 const MAX_TEXTURE = 1024;
 const MIME = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm',
-    '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json'};
+    '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
+    '.ttf': 'font/ttf', '.woff2': 'font/woff2'};
 // Arch's own server calls fail because the network is blocked on purpose; that is not a script problem.
 const BLOCKED_NETWORK = /Failed to fetch|NetworkError|net::ERR_/;
 // Code from operators and @script shows up in stack traces with one of these frames; everything
@@ -183,6 +185,8 @@ export class ArchEngine {
             const browser = await this.browser();
             // (a browser short of memory has been seen to never answer this, so it is inside the time limit too)
             context = await browser.newContext({viewport: VIEWPORT, colorScheme: 'light', deviceScaleFactor: 1});
+            // Arch 2.1+ invites a first-time visitor to its tour with a banner over the top of the canvas.
+            await context.addInitScript(() => { try { localStorage.setItem('arch_onboarding_complete', '1'); } catch (_) {} });
             // Offline: Arch itself is the only response. No login, cloud, AI or notice requests.
             await context.route('**/*', route => {
                 const url = route.request().url();

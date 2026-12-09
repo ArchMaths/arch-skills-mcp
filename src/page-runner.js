@@ -52,7 +52,16 @@ export async function runSteps({steps, title, script, messages = []}) {
         out.push(cur.trim());
         return out;
     };
+    // Arch 2.1's 3D geometry commands (point3D(A,1,2,3), also written 3Dpoint(...)) name their object first,
+    // like the 2D ones, but are not among e.geometryKeywords. ArchSpatial is a global of the page.
+    const spatial = typeof ArchSpatial !== 'undefined' ? ArchSpatial.cmd : null;
+    const isSpatial = expr => !!spatial?.identify(expr);
     const declaredName = expr => {
+        if (isSpatial(expr)) {
+            const g = /^\s*[A-Za-z0-9]+\s*\((.*)\)\s*$/s.exec(expr);
+            const first = g && topLevelArgs(g[1])[0];
+            return first && /^[A-Za-z_]\w*$/.test(first) ? first : null;
+        }
         const g = /^([A-Za-z]+)\s*\((.*)\)\s*$/s.exec(expr);
         if (g && e.geometryKeywords.has(lower(g[1]))) {
             const kw = lower(g[1]), args = topLevelArgs(g[2]);
@@ -119,8 +128,8 @@ export async function runSteps({steps, title, script, messages = []}) {
     };
     // Names in an expression that match nothing Arch knows; used to explain invalid geometry.
     const unknownIdentifiers = expr => {
-        const body = expr.replace(/^[A-Za-z]+\s*\(\s*[A-Za-z_]\w*\s*,?/, '');
-        const known = n => ['x', 'y', 'z', 't', 'o', 'xaxis', 'yaxis'].includes(n) || builtinNames.has(n) ||
+        const body = expr.replace(isSpatial(expr) ? /^\s*[A-Za-z0-9]+\s*\(\s*[A-Za-z_]\w*\s*,?/ : /^[A-Za-z]+\s*\(\s*[A-Za-z_]\w*\s*,?/, '');
+        const known = n => ['x', 'y', 'z', 't', 'o', 'xaxis', 'yaxis'].includes(n) || builtinNames.has(n) || !!spatial?.builtins.has(n) ||
             Object.prototype.hasOwnProperty.call(e.calcJSUtils.customFunctions || {}, n) ||
             e.entries.some(en => [en.name, en.key, en.autoNumber].some(k => k && lower(k) === n));
         const ids = (body.match(/(?<![\w.])[A-Za-z_][A-Za-z0-9_]*/g) || []).map(lower);

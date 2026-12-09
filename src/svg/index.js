@@ -19,7 +19,7 @@ import {toHex} from './color.js';
 import {elementChildren, textContent} from './xml.js';
 import * as P from './poly.js';
 
-// The part of Arch's 1280x800 window left of its sidebar, where @view x=/y= ranges are fitted.
+// The part of Arch's 1280x800 window beside its sidebar (right of it), where @view x=/y= ranges are fitted.
 export const CANVAS = {width: 870, height: 800};
 const MARGIN = 1.08;
 // Rough cost of one edge for one full redraw at the default precision, measured in headless Chrome.

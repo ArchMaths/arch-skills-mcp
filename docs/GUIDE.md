@@ -2,7 +2,7 @@
 
 Arch is a GeoGebra-like graphing calculator. You describe a figure as a **scene script**. The tool runs it in the real Arch engine and writes an Arch save file (`.txt`, JSON) that users open with Arch's *Open file* button.
 
-Reference baseline: bundled Arch 2.0.09 (`appVersion=20009`), arch-core revision `b301417` (2026-11-28). Checked against its embedded `skillLibrary`, parser and APIs; browser-Agent tool names are not scene-script directives.
+Reference baseline: bundled Arch 2.1.04 (`appVersion=20104`), arch-core revision `7c91ca0` (2026-12-09). Checked against its embedded `skillLibrary`, parser and APIs; browser-Agent tool names are not scene-script directives.
 
 **Never write save-file JSON by hand.** It contains parser-computed fields. Always go through the tool.
 
@@ -97,7 +97,7 @@ Always add an `@view` that frames the interesting part; Arch's default is center
 - `[A,x]` and `[A,y]` read the coordinates of an existing point A. Lowercase x/y, square brackets.
 
 ### Functions
-- `ln exp sqrt cbrt abs floor ceil round min(a,b) max(a,b)`. `min`/`max` take two arguments. `log`/`lg` are registered as base 10, but they and `logbase(b,x)`/`logb(b,x)` currently have a call-validation compatibility issue: use `ln(x)/ln(10)` or `ln(x)/ln(b)`.
+- `ln exp sqrt cbrt abs floor ceil round min(a,b) max(a,b)`. `min`/`max` take two arguments. `logbase(b,x)` and `logb(b,x)` take the base first (`logbase(2,8)` is 3; they work since Arch 2.1). `log`/`lg` (base 10) are still refused by Arch's sandbox: use `logbase(10,x)` or `ln(x)/ln(10)`.
 - `sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (radians only; sin of 30° is `sin(30*pi/180)`).
 - `sum(expr,k,1,5)`, `prod(expr,k,1,5)`, `int(expr,u,a,b)` (numeric), `diff(expr,x)`, `diffat(expr,x,value)` (numeric, central difference).
 - `pow gamma erf erfc elliptice elliptick sign sgn heaviside fresnels fresnelc psi lambertw li zeta sinintegral cosintegral expintegral`.
@@ -167,6 +167,45 @@ A parametric object can declare its own parameters, each with a range. Three spe
 | `tangent(l,curve,P[,slope0])` / `tangent(l,curve,P,x0,y0)` | Tangent from P to a math curve; slope0 is a direction hint, and x0,y0 is a hint for the touching point. |
 
 Built-ins: `O` (origin, unless you create your own O), `Xaxis`, `Yaxis`. Example: `point(A,Xaxis,2)` is (2,0).
+
+### 3D geometry commands (Arch 2.1+). The new object's name is always the first argument.
+
+Every command ends in `3D` (`3Dpoint(...)` is the same as `point3D(...)`). Creating any 3D geometry object switches Arch to 3D view, so start the script with `@view 3d`; a 2D `@view x=.. y=..` after one fails. A point may be given as a literal `(x,y,z)` wherever a point is expected; numbers may be expressions of variables (`point3D(P,cos(a),sin(a),1)`) and of `[A,x]`, `[A,y]`, `[A,z]`. Angles are in degrees. Built-ins: `O3D`, `Xaxis3D`, `Yaxis3D`, `Zaxis3D`, `XYplane3D`, `YZplane3D`, `XZplane3D`. As in 2D, names are case-insensitive and `X`, `Y`, `Z` are the coordinates, so a point cannot be called `X`.
+
+| Command | Notes |
+|---|---|
+| `point3D(P,x,y,z)` | Free point. `point3D(P,poly,i)`: vertex i of a polygon, solid or point list; `point3D(P,solid,face,k)`: vertex k of a face. |
+| `objpoint3D(P,host,...)` | Point on an object: line/segment/curve `u`; sphere or ellipsoid `lon,lat` (degrees; a 3rd number, the radial fraction, puts it inside a solid ball); cylinder or cone `angle,heightFraction[,radialFraction]` (height 0..1); plane `u,v` (local coordinates); surface `u,v` (its parameters); implicit curve or surface `x0,y0[,z0]` (a starting guess). |
+| `midpoint3D(M,A,B)` | |
+| `intersect3D(P,o1,o2)` (+ `,branch` or `,x0,y0,z0`) | Lines, planes, conics, polygons, solids, curves and surfaces. Give curves and surfaces a starting guess. |
+| `segment3D(s,A,B)` `ray3D(r,A,B)` `line3D(l,A,B)` `vector3D(v,A,B)` | |
+| `perpendicularline3D(l,lineOrPlane,P)` / `perpendicularline3D(l,line,P,plane)` | Perpendicular to a line or plane through P; the second form stays in the plane. |
+| `parallelline3D(l,line,P)` / `parallelline3D(l,plane,P,Q)` | Parallel to a line through P, or in a direction within the plane, towards Q. |
+| `anglebisector3D(b,A,V,C)` | V is the vertex. |
+| `tangent3D(l,conic,P[,branch])` / `tangent3D(l,curve,P[,x0,y0,z0])` | |
+| `plane3D(F,A,B,C)` | Also `plane3D(F,P,v)` (point + normal vector), `plane3D(F,P,l)` (point + line), `plane3D(F,l1,l2)`, `plane3D(F,polygonOrCircle)`, `plane3D(F,a,b,c,d)` (**ax+by+cz+d=0**), `plane3D(F,solid,face)`. |
+| `parallelplane3D(F,planeOrPolygon,P)` / `parallelplane3D(F,solid,face,P)` | Through a polygon or a solid's face, Arch adds a hidden helper plane (next free name such as `p1`, reported as a warning) and refers to it. |
+| `perpendicularplane3D(F,line,P)` / `perpendicularplane3D(F,plane,A,B)` | Normal to a line through P, or perpendicular to a plane through A and B. |
+| `tangentplane3D(F,surface,P[,x0,y0,z0])` | Sphere, ellipsoid, or a math surface. |
+| `circle3D(c,C,nx,ny,nz,r)` | Centre, normal, radius. Also `circle3D(c,axis,P)` (around a line, through P), `circle3D(c,C,lineOrPlane,r)` (normal along a line or a plane's normal), `circle3D(c,A,B,C)` (through three points). |
+| `circulararc3D(a,C,A,B[,normal])` `circularsector3D(...)` | Centre C, from A towards direction CB; the optional line or plane sets which side is positive. |
+| `circumcirculararc3D(a,A,B,C)` `circumcircularsector3D(...)` | From A through B to C. |
+| `ellipse3D(e,F1,F2,P)` `hyperbola3D(h,F1,F2,P)` `parabola3D(p,F,l)` | |
+| `intersectcurve3D(c,s1,s2[,x0,y0,z0])` | Where two planes, polygons, solids or surfaces meet. |
+| `polygon3D(g,n,P1,...,Pn)` | n literal, then exactly n points. |
+| `pyramid3D(s,base,apex)` / `pyramid3D(s,base,h)` `prism3D(s,base,P)` / `prism3D(s,base,h)` | base is a `polygon3D`; P is where the first base vertex goes; h is a **directed** height along the base's normal (its sign follows the vertex order). |
+| `tetrahedron3D(s,A,B[,C])` `cube3D(s,A,B[,C])` | Regular, on edge AB; C picks the side the base lies on. |
+| `sphere3D(s,C,r)` / `sphere3D(s,C,P)` / `sphere3D(s,circle)` | |
+| `ellipsoid3D(s,C,a,b,c)` / `ellipsoid3D(s,ellipse[,c])` | Semi-axes along x, y, z. |
+| `cylinder3D(s,C1,C2,r)` `cone3D(s,C,apex,r)` | Also `(s,circle,h)` and `(s,circle,P)`. |
+| `extrudeprism3D(s,polygonOrCircle,h)` `extrudepyramid3D(s,polygonOrCircle,h)` | |
+| `reflect3D(Q,mirror,P)` | Mirror: plane, line or point. |
+| `rotate3D(Q,axis,P,deg)` | About a line. |
+| `translate3D(Q,v,P)` / `translate3D(Q,P,dx,dy,dz)` | |
+| `dilate3D(Q,C,P,k)` | Scale P from C by k. |
+| `length3D(d,A,B)` / `length3D(d,obj)` `angle3D(a,A,V,C)` / `angle3D(a,o1,o2)` `area3D(s,obj)` / `area3D(s,n,P1,...,Pn)` `volume3D(v,solid)` | Measurements, shown in the object list; angles in degrees between lines or planes too. As in 2D, do not use their names in other expressions. |
+
+**Solids create their vertex points.** `tetrahedron3D`, `cube3D`, `prism3D` and `pyramid3D` add the vertices they make (`point3D(D,cube,1,3)`, ...) with the next free capital letters, as `polyeq` does; the report lists them as warnings. Check it and avoid those names, or style them with `@style D | ...`. Decompiled scripts restyle them the same way rather than creating them twice.
 
 ### What u means in `point(P,host,u)`
 

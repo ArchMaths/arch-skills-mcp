@@ -150,8 +150,8 @@ test('a page that crashes (e.g. out of memory) fails the run at once instead of 
 test('the page can reach neither local files nor the network', async () => {
     const slot = await engine.acquire();
     try {
-        // Arch 2.0.09+ loads its code from /arch-assets/ and /gamma/assets/; those folders are all the page gets.
-        const asset = '/' + readdirSync(new URL('../arch-assets/', import.meta.url)).find(f => f.endsWith('.js'));
+        // Arch 2.0.09+ loads its code from /arch-assets/ (2.0.09 also /gamma/assets/); those folders are all the page gets.
+        const asset = '/' + readdirSync(new URL('../arch-assets/', import.meta.url), {recursive: true}).find(f => String(f).endsWith('.js')).replace(/\\/g, '/');
         const probe = await slot.page.evaluate(async asset => {
             const tryFetch = url => fetch(url).then(r => r.ok ? 'reached' : 'blocked', () => 'blocked');
             const repo = ['/package.json', '/src/engine.js', '/README.md', '/arch-assets/%2e%2e/package.json',
@@ -165,12 +165,28 @@ test('the page can reach neither local files nor the network', async () => {
     }
 });
 
+test('pages open without Arch 2.1\'s tour banner, with the plot area beside the sidebar', async () => {
+    const slot = await engine.acquire();
+    try {
+        const state = await slot.page.evaluate(() => {
+            const invite = document.getElementById('arch-tour-invite');
+            const r = window.archInstance.canvasContainer.getBoundingClientRect();
+            return {banner: Boolean(invite && !invite.hidden), right: r.right, width: r.width, height: r.height};
+        });
+        assert.equal(state.banner, false);
+        // svg2arch fits pictures to this area (CANVAS in src/svg/index.js).
+        assert.deepEqual({right: state.right, width: state.width, height: state.height}, {right: 1280, width: 870, height: 800});
+    } finally {
+        await slot.context.close();
+    }
+});
+
 test('a split Arch build copied without its asset folders fails at once with the reason', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'arch-split-'));
     const lone = new ArchEngine({htmlPath: join(dir, 'index.html')});
     try {
         copyFileSync(new URL('../index.html', import.meta.url), join(dir, 'index.html'));
-        await assert.rejects(lone.run('y=x', {screenshot: false}), /arch-assets\/ and gamma\/, which must sit next to index\.html/);
+        await assert.rejects(lone.run('y=x', {screenshot: false}), /arch-assets\/, which must sit next to index\.html/);
     } finally {
         await lone.close();
         rmSync(dir, {recursive: true, force: true});

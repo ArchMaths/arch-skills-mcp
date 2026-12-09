@@ -12,7 +12,7 @@ export const GUIDE_TOPICS = {
     workflow: {about: 'check/build/decompile loop and what errors vs warnings mean', headings: ['## Workflow']},
     format: {about: 'script lines, every object option, every directive', headings: ['## Script format']},
     syntax: {about: 'expression rules, functions, math objects (curves, regions, parametric curves and surfaces, root, point lists, 3D)', headings: ['### General rules', '### Functions', '### Math objects', '### Parametric curves and surfaces']},
-    geometry: {about: 'every geometry command, what u means in point(P,host,u), units', headings: ['### Geometry commands', '### What u means', '### Units cheat sheet']},
+    geometry: {about: 'every geometry command (2D, and 3D since Arch 2.1), what u means in point(P,host,u), units', headings: ['### Geometry commands', '### 3D geometry commands', '### What u means', '### Units cheat sheet']},
     animation: {about: 'sliders that move things, @frames frame-by-frame playback', headings: ['### Making things move', '## Frame-by-frame animation']},
     text: {about: '@text canvas text boxes with live values', headings: ['## Canvas text']},
     mesh: {about: '@mesh: import 3D models (glTF, OBJ, STL, PLY) as a WebGL mesh', headings: ['## WebGL meshes']},

@@ -79,6 +79,14 @@ export function decompile(saveText, {meshSource} = {}) {
     const entries = state.entries.filter(e => !e?.isAutoCreatedPlot).flatMap(entry => [entry,
         ...autoPlots.filter(p => entry?.type === 'custom_function_definition' &&
             new RegExp(`^[xyz]\\s*=\\s*${entry.name}\\s*\\(`, 'i').test(p.expr))]);
+    // Arch 2.1's parallelplane3D through a polygon or a solid's face adds a hidden helper plane after itself
+    // and refers to that instead. Write each helper before its first user, as an ordinary (hidden) plane.
+    for (const helper of entries.filter(e => e?.autoSpatialPlane && e.name)) {
+        const key = String(helper.name).toLowerCase();
+        const from = entries.indexOf(helper);
+        const user = entries.findIndex(e => e !== helper && (e?.objectDependencies || e?.dependencies || []).includes(key));
+        if (user >= 0 && user < from) entries.splice(user, 0, ...entries.splice(from, 1));
+    }
     for (const entry of entries) {
         if (!entry || typeof entry !== 'object') continue;
         if (entry.type === 'advanced_custom_function_definition') {
@@ -116,8 +124,9 @@ export function decompile(saveText, {meshSource} = {}) {
             if (['polygon', 'polyeq'].includes(entry.geometryType)) options.push(...fillOptions(entry.gammaPolygonFill));
             if (entry.pointOnObject && !entry.autoPolyeqVertex) options.push(...sliderOptions(entry));
         }
-        if (entry.autoPolyeqVertex && entry.name) {
-            // polyeq(...) recreates its vertex points; only re-apply their styling.
+        if ((entry.autoPolyeqVertex || entry.autoSpatialVertex) && entry.name) {
+            // polyeq(...) and Arch 2.1's 3D solids (tetrahedron3D, prism3D, ...) recreate their vertex points;
+            // only re-apply their styling.
             if (entry.playState === 1) options.push('play');
             if (options.length) lines.push(`@style ${entry.name} | ${options.join(' ')}`);
             continue;

@@ -1,4 +1,4 @@
-// Arch 2.0.05+ regression coverage (bundled: 2.0.09): parser, styles, and real-engine round trips.
+// Arch 2.0.05+ regression coverage (bundled: 2.1.04): parser, styles, and real-engine round trips.
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {ArchEngine} from '../src/engine.js';
@@ -29,7 +29,7 @@ test('dynamic styles and text survive export, async reload, decompile and rebuil
     const first = await engine.run(source, {screenshot: false});
     assert.deepEqual(first.errors, []);
     const a = JSON.parse(first.json);
-    assert.equal(a.version, 20009);
+    assert.equal(a.version, 20104);
     assert.equal(a.smartColorInversionEnabled, false);
     const p = a.entries.find(e => e.name === 'P');
     assert.equal(p.thickness, 4);
@@ -124,4 +124,56 @@ test('fill= is refused on objects that are not polygons', async () => {
     const result = await engine.run('y=x | fill=red\npoint(A,0,0) | fillOpacity=0.5', {screenshot: false});
     assert.deepEqual(result.errors.map(e => e.line), [1, 2]);
     assert.ok(result.errors.every(e => /only apply to polygon\(\.\.\.\) and polyeq/.test(e.message)));
+});
+
+// Arch 2.1 adds 3D geometry: point3D(A,1,2,3), plane3D(F,A,B,C), cube3D(K,A,B), ... (also written 3Dpoint(...)).
+test('3D geometry commands declare their names, and their built-ins are known (Arch 2.1)', async () => {
+    const source = ['@view 3d', 'k=0.5', 'point3D(A,2,0,0)', '3Dpoint(B,0,0,3)', 'point3D(P,cos(k),sin(k),1)',
+        'segment3D(s,O3D,P) | dash=long', 'line3D(l,A,B)', 'intersect3D(M,l,XYplane3D)', 'sphere3D(ball,O3D,2) | opacity=0.3',
+        'objpoint3D(Q,ball,30,45)', 'rotate3D(R,Zaxis3D,A,90)', 'plane3D(F,1,2,3,4)', 'angle3D(ang,A,O3D,B)'].join('\n');
+    const result = await engine.run(source, {screenshot: false});
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+    const saved = JSON.parse(result.json);
+    const byName = Object.fromEntries(saved.entries.filter(e => e.name).map(e => [e.name, e]));
+    assert.equal(byName.B.geometryType, 'point3d');
+    assert.equal(byName.s.lineDash, 'long');
+    assert.equal(byName.F.geometryType, 'plane3d');
+    const value = name => result.objects.find(o => o.name === name)?.details;
+    assert.match(String(value('M')), /\(2, 0, 0\)/);
+    assert.match(String(value('R')), /\(0, 2, 0\)/);
+    assert.match(String(value('ang')), /90/);
+});
+
+test('a 3D geometry name that clashes with another (case-insensitive) is an error, not a silent overwrite', async () => {
+    const result = await engine.run('@view 3d\npoint3D(A,0,0,0)\npoint3D(B,1,0,0)\nsegment3D(s,A,B)\nsphere3D(S,A,1)', {screenshot: false});
+    assert.deepEqual(result.errors.map(e => e.line), [5]);
+    assert.match(result.errors[0].message, /"S" is already taken/);
+});
+
+test('solid vertices and face helper planes decompile without being created twice (Arch 2.1)', async () => {
+    const source = ['@view 3d', 'point3D(A,0,0,0)', 'point3D(B,2,0,0)', 'point3D(C,0,2,0)', 'point3D(P,0,0,1)',
+        'polygon3D(Q,3,A,B,C)', 'parallelplane3D(up,Q,P)', 'cube3D(K,A,B)', '@style D | color=red', 'parallelplane3D(side,K,2,P)'].join('\n');
+    const first = await engine.run(source, {screenshot: false});
+    assert.deepEqual(first.errors, []);
+    // The cube's six new vertices and the two helper planes are reported.
+    assert.equal(first.warnings.filter(w => /Arch also created/.test(w.message)).length, 8);
+    const a = JSON.parse(first.json);
+    assert.ok(a.entries.find(e => e.name === 'D').autoSpatialVertex);
+    const helpers = a.entries.filter(e => e.autoSpatialPlane);
+    assert.equal(helpers.length, 2);
+    // Arch saves each helper plane after the plane that refers to it.
+    assert.ok(a.entries.indexOf(helpers[0]) > a.entries.findIndex(e => e.name === 'up'));
+    const {script, warnings} = decompile(first.json);
+    assert.deepEqual(warnings, []);
+    assert.doesNotMatch(script, /^point3D\(D,/m);
+    const red = a.entries.find(e => e.name === 'D').color;
+    assert.match(script, new RegExp(`^@style D \\| color=hsb\\(${red.h},${red.s},${red.b}\\)`, 'm'));
+    const lines = script.split('\n');
+    const at = re => lines.findIndex(l => re.test(l));
+    assert.ok(at(new RegExp(`^plane3D\\(${helpers[0].name},Q\\)`)) < at(/^parallelplane3D\(up,/));
+    const second = await engine.run(script, {screenshot: false});
+    assert.deepEqual(second.errors, []);
+    const shape = json => JSON.parse(json).entries.map(e => [e.name, e.expr, e.visible, e.color?.h]).sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+    assert.deepEqual(shape(second.json), shape(first.json));
 });
