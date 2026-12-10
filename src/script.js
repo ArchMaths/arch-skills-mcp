@@ -3,7 +3,7 @@
 //   # comment
 //   <arch expression>            [| option option ...]
 //   //free text annotation       (taken verbatim, no options)
-//   @view   x=-5..5 y=-3..3 | center=0,0 unit=60 | 3d azimuth=30 elevation=20
+//   @view   x=-5..5 y=-3..3 | center=0,0 unit=60 | 3d azimuth=30 elevation=20 bounds=8
 //   @set    showAxes=false gridStyle=dots tmin=0 tmax=2*pi
 //   @title  My graph
 //   @style  <target|last> | option ...
@@ -285,12 +285,20 @@ function parseView(text, line) {
             view[k] = a;
             break;
         }
-        default: throw new ScriptError(line, `Unknown @view option "${key}". Use x=a..b y=c..d, or center=x,y unit=N, or 2d/3d azimuth=deg elevation=deg.`);
+        case 'bounds': {
+            const b = Number(raw);
+            if (!(b > 0)) throw new ScriptError(line, 'bounds (half-size of the 3D clipping box, default 8) must be a positive number.');
+            view.bounds = b;
+            break;
+        }
+        default: throw new ScriptError(line, `Unknown @view option "${key}". Use x=a..b y=c..d, or center=x,y unit=N, or 2d/3d azimuth=deg elevation=deg bounds=N.`);
         }
     }
     if ((view.xrange || view.yrange) && (view.center || view.unit)) throw new ScriptError(line, 'Use either x=/y= ranges or center=/unit=, not both.');
     if ((view.azimuth !== undefined || view.elevation !== undefined) && view.dimension !== '3d')
         throw new ScriptError(line, 'azimuth/elevation need 3d, e.g. @view 3d azimuth=30 elevation=20');
+    if (view.bounds !== undefined && view.dimension !== '3d')
+        throw new ScriptError(line, 'bounds=N needs 3d, e.g. @view 3d bounds=20');
     if (view.center?.z !== undefined && view.dimension !== '3d')
         throw new ScriptError(line, 'center=x,y,z needs 3d, e.g. @view 3d center=0,0,1.5');
     return view;

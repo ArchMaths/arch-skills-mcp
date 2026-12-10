@@ -177,6 +177,12 @@ test('@view 3d center=x,y,z', () => {
     assert.throws(() => parseScript('@view 3d center=0,0,1,2'), /center must look like/);
 });
 
+test('@view 3d bounds=N', () => {
+    assert.deepEqual(parseScript('@view 3d unit=46 bounds=20').steps[0].view, {dimension: '3d', unit: 46, bounds: 20});
+    assert.throws(() => parseScript('@view bounds=20'), /needs 3d/);
+    assert.throws(() => parseScript('@view 3d bounds=0'), /positive number/);
+});
+
 test('polygon fill options: a fixed colour or none, and an opacity from 0 to 1', () => {
     const {steps} = parseScript('polygon(p,3,A,B,C) | fill=#ff0000 fillOpacity=0.4\npolygon(q,3,A,B,C) | fill=none\n@style q | FILL=hsb(10,20,30)');
     assert.deepEqual(steps[0].style, {fill: {h: 0, s: 100, b: 100}, fillOpacity: 0.4});

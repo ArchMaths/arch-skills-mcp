@@ -148,6 +148,7 @@ export function decompile(saveText, {meshSource} = {}) {
         const centre = ['offset3DX', 'offset3DY', 'offset3DZ'].map(k => (Number(state[k]) || 0) * (Number(state.scale3D) || 1));
         if (centre[2] === 0) centre.pop();
         if (centre.some(v => v !== 0)) view.push(`center=${centre.map(v => num(Math.round(v * 1e9) / 1e9)).join(',')}`);
+        if (Number.isFinite(state.bounds3D) && state.bounds3D !== 8) view.push(`bounds=${num(state.bounds3D)}`);
         lines.push(view.join(' '));
     } else if (Number.isFinite(state.scale)) {
         const c = state.viewportCenter2D && Number.isFinite(state.viewportCenter2D.x) ? state.viewportCenter2D : {x: 0, y: 0};

@@ -287,6 +287,14 @@ export async function runSteps({steps, title, script, messages = []}) {
             if (v.elevation !== undefined) args.elevation = v.elevation;
             await api.execute({tool: 'view.camera', args});
         }
+        if (v.bounds !== undefined) {
+            // Arch clips 3D scenes to a box of +-bounds3D screen units (about 31 px each, so 248 px at the default 8)
+            // round the view centre, however far the view is zoomed. Saved in the file.
+            if (!e.is3DMode) throw new Error('bounds=N is for 3d views');
+            if (!('bounds3D' in e)) throw new Error('this Arch version has no 3D clipping box setting');
+            e.bounds3D = v.bounds;
+            if (typeof e.recalculate3D === 'function') e.recalculate3D();
+        }
         if (v.xrange || v.yrange) {
             if (e.is3DMode) throw new Error('x=/y= ranges are only for 2d views');
             const rect = e.canvasContainer.getBoundingClientRect();
